@@ -285,11 +285,15 @@ pub(crate) struct AimSettings {
     pub sensitivity: Option<f32>,
     pub invert_y: bool,
     pub menus: bool,
+    /// `VehicleSensitivity`: multiplier on the look while in a vehicle.
+    pub vehicle_scale: f32,
+    /// `ZoomSensitivity`: multiplier on the look while zoomed (scoped or aiming).
+    pub zoom_scale: f32,
 }
 
 impl Default for AimSettings {
     fn default() -> Self {
-        Self { native: true, sensitivity: None, invert_y: false, menus: true }
+        Self { native: true, sensitivity: None, invert_y: false, menus: true, vehicle_scale: 1.0, zoom_scale: 1.0 }
     }
 }
 
@@ -1096,6 +1100,16 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
             );
             continue;
         }
+        if out.eq_ignore_ascii_case("VehicleSensitivity") || out.eq_ignore_ascii_case("ZoomSensitivity") {
+            let scale = input.trim().parse::<f32>().ok().filter(|s| s.is_finite() && *s > 0.0).ok_or_else(err)?
+                .clamp(crate::mouselook::CONTEXT_SCALE.start, crate::mouselook::CONTEXT_SCALE.end);
+            if out.eq_ignore_ascii_case("VehicleSensitivity") {
+                b.aim.vehicle_scale = scale;
+            } else {
+                b.aim.zoom_scale = scale;
+            }
+            continue;
+        }
         if out.eq_ignore_ascii_case("NativeAim") {
             b.aim.native = flag(input).ok_or_else(err)?;
             continue;
@@ -1461,6 +1475,7 @@ impl LiveStore {
             crate::mouselook::set_sensitivity(b.aim.sensitivity.unwrap_or(DEFAULT_AIM_SENSITIVITY));
         }
         crate::mouselook::set_invert_y(b.aim.invert_y);
+        crate::mouselook::set_context_scales(b.aim.vehicle_scale, b.aim.zoom_scale);
         crate::vehicle::set_keyboard_driving(b.vehicle.keyboard_driving);
         crate::vehicle::set_auto_center_mode(b.vehicle.auto_center);
         *snapshot = Arc::new(b);
@@ -1771,6 +1786,30 @@ fn step_aim_sensitivity(factor: f32) -> Result<PathBuf, String> {
         let next = (current.clamp(0.00005, 0.05) * factor).clamp(0.00005, 0.05);
         Ok(upsert_ini_key(text, "AimSensitivity", &["MouseSensitivity"], &next.to_string()))
     })
+}
+
+/// Look multiplier while in a vehicle (`VehicleSensitivity`, 1.0 = same as on foot).
+#[allow(dead_code)] // for the F10 Controls tab
+pub(crate) fn vehicle_sensitivity() -> f32 {
+    load_bindings().map_or(1.0, |b| b.aim.vehicle_scale)
+}
+
+#[allow(dead_code)] // for the F10 Controls tab
+pub(crate) fn set_vehicle_sensitivity(scale: f32) -> Result<PathBuf, String> {
+    let kept = if scale.is_finite() { scale } else { 1.0 }.clamp(crate::mouselook::CONTEXT_SCALE.start, crate::mouselook::CONTEXT_SCALE.end);
+    mutate_key("VehicleSensitivity", &[], &format!("{kept:.2}"))
+}
+
+/// Look multiplier while zoomed or aiming through a scope (`ZoomSensitivity`).
+#[allow(dead_code)] // for the F10 Controls tab
+pub(crate) fn zoom_sensitivity() -> f32 {
+    load_bindings().map_or(1.0, |b| b.aim.zoom_scale)
+}
+
+#[allow(dead_code)] // for the F10 Controls tab
+pub(crate) fn set_zoom_sensitivity(scale: f32) -> Result<PathBuf, String> {
+    let kept = if scale.is_finite() { scale } else { 1.0 }.clamp(crate::mouselook::CONTEXT_SCALE.start, crate::mouselook::CONTEXT_SCALE.end);
+    mutate_key("ZoomSensitivity", &[], &format!("{kept:.2}"))
 }
 
 pub(crate) fn stick_sensitivity() -> f32 {
@@ -4730,5 +4769,15 @@ mod tests {
         assert_eq!(active_layout(&off, Seat::None), PadLayout::default());
         let updated = upsert_ini_key("MoveUp = W\nfollow_controller_layout = 1\n", "FollowControllerLayout", &["follow_controller_layout"], "0");
         assert_eq!(updated, "MoveUp = W\nFollowControllerLayout = 0\n");
+    }
+
+    #[test]
+    fn per_context_sensitivity_defaults_to_unchanged_and_is_clamped() {
+        let stock = parse(DEFAULT_BINDINGS_INI).unwrap().aim;
+        assert_eq!((stock.vehicle_scale, stock.zoom_scale), (1.0, 1.0));
+        let custom = parse("MoveUp = W\nVehicleSensitivity = 0.5\nzoomsensitivity = 50\n").unwrap().aim;
+        assert_eq!((custom.vehicle_scale, custom.zoom_scale), (0.5, 5.0));
+        assert!(parse("VehicleSensitivity = 0\n").is_err());
+        assert!(parse("ZoomSensitivity = fast\n").is_err());
     }
 }
