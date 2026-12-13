@@ -624,6 +624,7 @@ InvertY = 0
 MenuMouse = 1
 Prompts = keys
 KeyboardDriving = 1
+FollowControllerLayout = 1
 VehicleAutoCenter = auto
 NativeActions = 1
 WheelWeaponSwitch = 1
@@ -720,6 +721,9 @@ struct Bindings {
     vehicle: VehicleSettings,
     native_actions: NativeActionSettings,
     prompts: PromptMode,
+    /// Route on-foot and driving keys through the pad layout the game has
+    /// active (#1611). Off: every key acts as its stock Classic button.
+    follow_layout: bool,
     /// 1-button Focus / Special (`LS + RS` simultaneously; default CapsLock).
     focus: Vec<u8>,
     /// Land-vehicle handbrake key (`Seat::Driver` -> `A`; default Space; yields to `X`
@@ -1053,6 +1057,7 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
         vehicle: VehicleSettings::default(),
         native_actions: NativeActionSettings::default(),
         prompts: PromptMode::default(),
+        follow_layout: true,
         focus: vec![0x14],
         handbrake: 0x20,
         land_literals: Vec::new(),
@@ -1109,6 +1114,10 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool), String> {
         }
         if out.eq_ignore_ascii_case("Prompts") {
             b.prompts = PromptMode::parse(input).ok_or_else(err)?;
+            continue;
+        }
+        if out.eq_ignore_ascii_case("FollowControllerLayout") || out.eq_ignore_ascii_case("follow_controller_layout") {
+            b.follow_layout = flag(input).ok_or_else(err)?;
             continue;
         }
         if out.eq_ignore_ascii_case("KeyboardDriving") || out.eq_ignore_ascii_case("keyboard_driving") {
@@ -1797,6 +1806,18 @@ pub(crate) fn set_keyboard_driving(on: bool) -> Result<PathBuf, String> {
     mutate_key("KeyboardDriving", &["keyboard_driving"], if on { "1" } else { "0" })
 }
 
+/// Whether the keys follow the controller layout the game has active
+/// (`FollowControllerLayout`, default on).
+#[allow(dead_code)] // for the F10 Controls tab
+pub(crate) fn follow_controller_layout() -> bool {
+    load_bindings().is_none_or(|b| b.follow_layout)
+}
+
+#[allow(dead_code)] // for the F10 Controls tab
+pub(crate) fn set_follow_controller_layout(on: bool) -> Result<PathBuf, String> {
+    mutate_key("FollowControllerLayout", &["follow_controller_layout"], if on { "1" } else { "0" })
+}
+
 pub(crate) fn vehicle_auto_center_mode() -> AutoCenterMode {
     load_bindings().map_or_else(AutoCenterMode::default, |b| b.vehicle.auto_center)
 }
@@ -2390,6 +2411,12 @@ fn eval_pad(
     }
 }
 
+/// The pad layout the keys are routed through: the game's own for this seat,
+/// or the stock Classic one when `FollowControllerLayout = 0`.
+fn active_layout(b: &Bindings, seat: Seat) -> PadLayout {
+    if b.follow_layout { crate::native_actions::pad_layout(seat) } else { PadLayout::default() }
+}
+
 fn positional_mode(wheel: bool, manual: bool, locked: bool, radio: bool) -> u8 {
     if wheel && !radio {
         1
@@ -2589,11 +2616,11 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<Sample> {
     let on_foot = foot_gameplay && !any_cinematic && !minigame_override && !analog;
     let mut gameplay_controls = GameplayControls::default();
     if on_foot {
-        gameplay_controls.layout = crate::native_actions::pad_layout(Seat::None);
+        gameplay_controls.layout = active_layout(b, Seat::None);
         gameplay_controls.shoulder_bound = crate::native_actions::shoulder_bound();
         gameplay_controls.sprint_tap_release = sprint_tap_release && !unlocked && !positional_stick;
     } else if in_world && driving && !radial_wheel && !quick_nav && !any_cinematic {
-        gameplay_controls.layout = crate::native_actions::pad_layout(seat);
+        gameplay_controls.layout = active_layout(b, seat);
     }
     // Select pre-rendered keyboard labels for these routes. Menus, the
     // quick-nav overlay, aircraft, F5 and physical pads retain their own icons.
@@ -4689,5 +4716,19 @@ mod tests {
         back_up(&path, "B = T\n");
         assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), "B = T\n");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn following_the_controller_layout_can_be_turned_off() {
+        assert!(parse(DEFAULT_BINDINGS_INI).unwrap().follow_layout);
+        assert!(parse("MoveUp = W\n").unwrap().follow_layout, "old files keep following");
+        for off in ["FollowControllerLayout = 0", "follow_controller_layout = off"] {
+            assert!(!parse(&format!("{DEFAULT_BINDINGS_INI}\n{off}\n")).unwrap().follow_layout);
+        }
+        assert!(parse("FollowControllerLayout = maybe\n").is_err());
+        let off = parse("MoveUp = W\nFollowControllerLayout = 0\n").unwrap();
+        assert_eq!(active_layout(&off, Seat::None), PadLayout::default());
+        let updated = upsert_ini_key("MoveUp = W\nfollow_controller_layout = 1\n", "FollowControllerLayout", &["follow_controller_layout"], "0");
+        assert_eq!(updated, "MoveUp = W\nFollowControllerLayout = 0\n");
     }
 }
