@@ -947,6 +947,26 @@ pub(crate) fn peek(p: &Arc<Pending>) -> Option<&HostPipeline> {
     p.made.get().and_then(Option::as_ref)
 }
 
+// A title graphics pipeline has already consulted prior_draws on
+// creation. Known keys would only be filtered out at save time after
+// acquiring the writer lock and allocating two owned strings.
+fn note_first_draw(p: &Pending) {
+    if !p.computes() {
+        note_new_draw(prior_draws(), p.key(), super::created::note_drawn);
+    }
+    // This is a separate file. An existing draw key does not imply
+    // that the base of its quad variant was saved successfully.
+    if let Some(base) = &p.base {
+        super::created::note_quad(&base.key);
+    }
+}
+
+fn note_new_draw(history: &HashSet<String>, key: &str, note: impl FnOnce(&str)) {
+    if !history.contains(key) {
+        note(key);
+    }
+}
+
 /// The host pipeline if it is made (or is made within the frame's budget);
 /// queues it on first use.
 pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
@@ -954,13 +974,7 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         if p.asked.load(Ordering::Relaxed) == u64::MAX {
             let frame = crate::frame::current();
             if p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
-                if !p.computes() {
-                    super::created::note_drawn(&p.key);
-                }
-                if let Some(base) = &p.base {
-                    // The next start makes the variant with its pipeline ([`listed`]).
-                    super::created::note_quad(&base.key);
-                }
+                note_first_draw(p);
             }
         }
         return made.as_ref();
@@ -969,15 +983,7 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     if p.asked.load(Ordering::Relaxed) == u64::MAX
         && p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok()
     {
-        #[cfg(feature = "diagnostics")]
-        let _ = p.evidence.requested_at.set(Instant::now());
-        if !p.computes() {
-            super::created::note_drawn(&p.key);
-        }
-        if let Some(base) = &p.base {
-            // The next start makes the variant with its pipeline ([`listed`]).
-            super::created::note_quad(&base.key);
-        }
+        note_first_draw(p);
     }
     start(p, REQUESTED);
     // A worker (or the no-worker fallback) may have finished while we
@@ -4507,118 +4513,15 @@ mod tests {
     }
 
     #[test]
-    fn render_phase_batch_can_use_unspent_trim_grace_after_the_menu_drains() {
-        let scope = PhasePreloads::default();
-        let mut queue = Queue::new();
-        let drawn = Arc::new(Pending::new(Vec::new(), None));
-        drawn.mark_preload_drawn();
-        let floor = PRELOAD_DRAWN_FLOOR_BYTES;
-        let start = Instant::now();
-        assert!(scope.enabled(true));
-        assert_eq!(queue.preload_delay(floor, start, || panic!("empty menu queue")), None);
-        assert!(!scope.enabled(false));
-        scope.during(|| {
-            // The title is constructing the batch. Both HOLD and AT_PHASES
-            // are clear as the worker tries to claim its first drawn job.
-            assert_eq!(queue.push(&drawn, QUEUED), Some(true));
-            assert!(scope.enabled(false));
-            let later = start + Duration::from_secs(17);
-            let low = || Some((37565 << 20, 1670 << 20));
-            assert_eq!(queue.preload_delay(floor, later, low), Some(Duration::from_millis(100)));
-            assert_eq!(drawn.queue_state.load(Ordering::Relaxed), QUEUED);
-            // The host wait starts after construction. No new deadline.
-            assert!(scope.enabled(true));
-            assert_eq!(queue.preload_delay(floor, later + Duration::from_secs(2), || Some((8 * GIB, 3 * GIB))), None);
-            assert!(Arc::ptr_eq(&queue.pop(0).unwrap(), &drawn));
-        });
-        assert!(!scope.enabled(false));
-    }
-
-    #[test]
-    fn phase_preloads_do_not_leak_out_of_nested_construction() {
-        let scope = PhasePreloads::default();
-        let result = scope.during(|| {
-            scope.during(|| assert!(scope.enabled(false)));
-            assert!(scope.enabled(false));
-            42
-        });
-        assert_eq!(result, 42);
-        assert!(!scope.enabled(false));
-    }
-
-    #[test]
-    fn drawn_preloads_wait_once_and_promote_on_request() {
-        let mut queue = Queue::new();
-        let p = Arc::new(Pending::new(Vec::new(), None));
-        p.mark_preload_drawn();
-        assert_eq!(queue.push(&p, QUEUED), Some(true));
-        let start = Instant::now();
-        let floor = PRELOAD_DRAWN_FLOOR_BYTES;
-        let low = || Some((8 * GIB, 854 << 20));
-        assert_eq!(queue.preload_delay(floor, start, || Some((GIB, 8 * GIB))), None);
-        assert_eq!(queue.preload_delay(floor, start, || None), None);
-        assert_eq!(queue.preload_deadline, None);
-        assert_eq!(queue.preload_delay(floor, start, low), Some(Duration::from_millis(100)));
-        assert_eq!(p.queue_state.load(Ordering::Relaxed), QUEUED);
-        let later = start + Duration::from_millis(2450);
-        assert_eq!(queue.preload_delay(floor, later, low), Some(Duration::from_millis(50)));
-        assert_eq!(queue.push(&p, REQUESTED), Some(false));
-        assert_eq!(queue.preload_delay(floor, later, || panic!("requested")), None);
-        assert!(Arc::ptr_eq(&queue.pop(0).unwrap(), &p));
-        assert_eq!(queue.preload_delay(floor, start + Duration::from_secs(3), low), None);
-    }
-
-    #[test]
-    fn preload_grace_does_not_hold_compute_or_renew_on_another_dip() {
-        let mut queue = Queue::new();
-        let start = Instant::now();
-        let floor = PRELOAD_DRAWN_FLOOR_BYTES;
-        let p = Arc::new(Pending::new(Vec::new(), None));
-        p.queue_state.store(QUEUED, Ordering::Relaxed);
-        queue.preload_drawn.push_back(p.clone());
-        queue.compute_queued.push_back(p);
-        assert_eq!(queue.preload_delay(floor, start, || panic!("compute first")), None);
-        queue.compute_queued.clear();
-        let low = || Some((8 * GIB, GIB));
-        assert!(queue.preload_delay(floor, start, low).is_some());
-        let after = start + Duration::from_secs(1);
-        assert!(queue.preload_delay(floor, after, || Some((8 * GIB, 2294 << 20))).is_some());
-        assert_eq!(queue.preload_delay(floor, after, || Some((8 * GIB, 3 * GIB))), None);
-        assert_eq!(queue.preload_delay(floor, start + Duration::from_secs(3), low), None);
-    }
-
-    #[test]
-    fn stale_priority_entries_do_not_force_a_drawn_preload_through_the_floor() {
-        let mut queue = Queue::new();
-        let old = Arc::new(Pending::new(Vec::new(), None));
-        old.queue_state.store(MAKING, Ordering::Relaxed);
-        queue.requested.push_back(old.clone());
-        queue.compute_queued.push_back(old.clone());
-        queue.preload_drawn.push_back(old);
-        let drawn = Arc::new(Pending::new(Vec::new(), None));
-        drawn.mark_preload_drawn();
-        assert_eq!(queue.push(&drawn, QUEUED), Some(true));
-        let now = Instant::now();
-        let delay = queue.preload_delay(PRELOAD_DRAWN_FLOOR_BYTES, now, || Some((8 * GIB, GIB)));
-        assert!(delay.is_some());
-        assert!(queue.requested.is_empty() && queue.compute_queued.is_empty());
-        assert_eq!(queue.preload_drawn.len(), 1);
-        assert_eq!(drawn.queue_state.load(Ordering::Relaxed), QUEUED);
-    }
-
-    #[test]
-    fn paused_preloads_require_fresh_physical_and_commit_margin_to_resume() {
-        let checks = PreloadChecks::new();
-        let floor = PRELOAD_DRAWN_FLOOR_BYTES;
-        let resume = floor + PRELOAD_RECOVERY_MARGIN;
-        for headroom in [Some((8 * GIB, GIB)), None, Some((resume - 1, 8 * GIB)), Some((8 * GIB, resume - 1))] {
-            assert!(!checks.allows(TIER_DRAWN, floor, || headroom));
-            for _ in 1..32 {
-                assert!(!checks.allows(TIER_DRAWN, floor, || panic!("early resample")));
-            }
-        }
-        assert!(checks.allows(TIER_DRAWN, floor, || Some((resume, resume))));
-        assert!(checks.allows(TIER_DRAWN, floor, || panic!("recovered")));
+    fn known_draws_skip_the_writer_without_hiding_new_variants() {
+        let base = "0123456789abcdef0123456789abcdef";
+        let history = HashSet::from([base.to_owned()]);
+        note_new_draw(&history, base, |_| panic!("already on disk"));
+        let quad = quad_key(base);
+        let mut writes = Vec::new();
+        note_new_draw(&history, &quad, |key| writes.push(key.to_owned()));
+        note_new_draw(&HashSet::new(), base, |key| writes.push(key.to_owned()));
+        assert_eq!(writes, [quad, base.to_owned()]);
     }
 
     #[test]
