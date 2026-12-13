@@ -1716,7 +1716,7 @@ fn bound_keys_of(b: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
     let dedup = |iter: Vec<u8>| -> Vec<u8> {
         let mut out = Vec::new();
         for vk in iter {
-            if vk != 0 && vk != WHEEL_UP && vk != WHEEL_DOWN && !out.contains(&vk) {
+            if vk != 0 && !out.contains(&vk) {
                 out.push(vk);
             }
         }
