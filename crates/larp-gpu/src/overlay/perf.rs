@@ -96,6 +96,82 @@ pub(crate) fn presented_more(n: u64) {
     PRESENTS.fetch_add(n, Ordering::Relaxed);
 }
 
+/// A live reading for the settings menu: shown frames a second, card
+/// memory and the process's memory.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Live {
+    /// Presents a second over the last half second or so (frame generation's
+    /// own count with them); `None` before there are two readings.
+    pub fps: Option<f32>,
+    /// The card's memory in use and its budget, bytes.
+    pub vram: Option<(u64, u64)>,
+    /// The process's private memory in the PC's memory, bytes.
+    pub ram: u64,
+}
+
+/// The last reading's time, presents count and rate.
+static LIVE_LAST: std::sync::Mutex<Option<(std::time::Instant, u64, Option<f32>)>> = std::sync::Mutex::new(None);
+
+/// The rate the menu shows: at most one new figure each half second, the
+/// last one in between, and none after a long gap (the menu was closed).
+fn live_rate(
+    last: &mut Option<(std::time::Instant, u64, Option<f32>)>,
+    now: std::time::Instant,
+    count: u64,
+) -> Option<f32> {
+    match *last {
+        Some((t, c, rate)) => {
+            let dt = now.duration_since(t);
+            if dt >= std::time::Duration::from_secs(5) {
+                *last = Some((now, count, None));
+                None
+            } else if dt >= std::time::Duration::from_millis(500) {
+                let rate = Some(count.saturating_sub(c) as f32 / dt.as_secs_f32());
+                *last = Some((now, count, rate));
+                rate
+            } else {
+                rate
+            }
+        }
+        None => {
+            *last = Some((now, count, None));
+            None
+        }
+    }
+}
+
+/// A reading for the settings menu's strip.
+pub fn live() -> Live {
+    let fps = {
+        let mut last = LIVE_LAST.lock().unwrap_or_else(|e| e.into_inner());
+        live_rate(&mut last, std::time::Instant::now(), PRESENTS.load(Ordering::Relaxed))
+    };
+    let vram = crate::host::host()
+        .and_then(|h| h.video_memory_groups())
+        .map(|g| (g[0][1], g[0][0]));
+    Live { fps, vram, ram: crate::host::private_resident() }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::live_rate;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_rate_updates_twice_a_second_and_resets_after_a_gap() {
+        let t0 = Instant::now();
+        let mut last = None;
+        assert_eq!(live_rate(&mut last, t0, 0), None);
+        assert_eq!(live_rate(&mut last, t0 + Duration::from_millis(100), 6), None);
+        let rate = live_rate(&mut last, t0 + Duration::from_millis(500), 30).unwrap();
+        assert!((rate - 60.0).abs() < 0.1, "{rate}");
+        // Between readings the last figure stands.
+        assert_eq!(live_rate(&mut last, t0 + Duration::from_millis(700), 42), Some(rate));
+        // A long gap (the menu was shut) starts anew.
+        assert_eq!(live_rate(&mut last, t0 + Duration::from_secs(30), 99), None);
+    }
+}
+
 /// The frame line's figures of its last second, as f32 bits (NaN before
 /// the first): the card's busy share in percent, and the megabytes of title
 /// memory a frame copied.

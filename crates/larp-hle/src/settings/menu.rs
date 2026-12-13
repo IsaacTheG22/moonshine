@@ -34,6 +34,8 @@ const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 /// A direction held repeats after this, then this often.
 const REPEAT_AFTER: Duration = Duration::from_millis(350);
 const REPEAT_EVERY: Duration = Duration::from_millis(90);
+/// The live strip is drawn anew this often while the menu is open.
+const REFRESH_EVERY: Duration = Duration::from_millis(500);
 
 const COLUMNS: u16 = 76;
 /// Options shown at once; the list scrolls past them.
@@ -47,7 +49,7 @@ const ABOUT_ROWS: usize = 2;
 const EFFECT_ROWS: usize = 2;
 
 /// The tabs, in page order: settings by category, then the controls.
-const PAGE_NAMES: [&str; PAGE_COUNT] = ["Display", "Upscale", "Light", "World", "Effects", "Controls"];
+const PAGE_NAMES: [&str; PAGE_COUNT] = ["Display", "Upscale", "Light", "World", "FX", "Presets", "Controls"];
 /// One line under the tab bar for each tab.
 const PAGE_ABOUT: [&str; PAGE_COUNT] = [
     "Resolution, window, frame rate and view.",
@@ -55,10 +57,96 @@ const PAGE_ABOUT: [&str; PAGE_COUNT] = [
     "Shadows, ray tracing, lighting and reflections.",
     "Draw distance, crowds, textures and water.",
     "Post effects, particles, hair and surfaces.",
+    "One-step setups; pick one to see what it changes.",
     "Keyboard, mouse and pad.",
 ];
-const CONTROLS_PAGE: usize = 5;
-const PAGE_COUNT: usize = 6;
+const PRESETS_PAGE: usize = 5;
+const CONTROLS_PAGE: usize = 6;
+const PAGE_COUNT: usize = 7;
+
+/// A ready-made set of choices, by the settings' keys and choice texts.
+/// Keys or texts a build does not have are left out when it is applied.
+struct Preset {
+    name: &'static str,
+    about: &'static str,
+    set: &'static [(&'static str, &'static str)],
+}
+
+/// Presets change only the options that matter most for stability and
+/// speed; everything else stays as the player set it.
+const PRESETS: [Preset; 4] = [
+    Preset {
+        name: "Stability",
+        about: "Fewest visual glitches and crashes: DLSS Quality, no frame generation, local RT shadows low.",
+        set: &[
+            ("upscaler", "dlss"),
+            ("upscaler_mode", "quality"),
+            ("frame_generation", "off"),
+            ("ray_reconstruction", "off"),
+            ("reflex", "on"),
+            ("rt_local_shadows", "low"),
+            ("rt_dynamic_shadows", "off"),
+        ],
+    },
+    Preset {
+        name: "Balanced",
+        about: "Smooth everyday play: DLSS Quality, 2x frame generation, Reflex on, local RT shadows low.",
+        set: &[
+            ("upscaler", "dlss"),
+            ("upscaler_mode", "quality"),
+            ("frame_generation", "2x"),
+            ("reflex", "on"),
+            ("rt_local_shadows", "low"),
+            ("texture_detail", "full"),
+        ],
+    },
+    Preset {
+        name: "Quality",
+        about: "Sharpest picture: DLAA (native), no frame generation, full textures, high sun shadows.",
+        set: &[
+            ("upscaler", "dlss"),
+            ("upscaler_mode", "native"),
+            ("frame_generation", "off"),
+            ("reflex", "on"),
+            ("texture_detail", "full"),
+            ("rt_directional_shadows", "high"),
+            ("rt_local_shadows", "low"),
+        ],
+    },
+    Preset {
+        name: "40 fps target",
+        about: "Experimental: aims for 40 fps with ray tracing on. Not yet measured; tune from here.",
+        set: &[
+            ("frame_rate", "40"),
+            ("upscaler", "dlss"),
+            ("upscaler_mode", "balanced"),
+            ("frame_generation", "off"),
+            ("reflex", "boost"),
+            ("rt_local_shadows", "low"),
+            ("texture_detail", "full"),
+        ],
+    },
+];
+
+/// What applying `preset` would change: the option, the choice and the
+/// option's present text. Options fixed by the environment, missing ones and
+/// ones already set are left out.
+fn preset_changes(s: &State, preset: &Preset) -> Vec<(usize, usize, String)> {
+    let mut out = Vec::new();
+    for &(key, text) in preset.set {
+        let Some(o) = s.opts.iter().position(|o| o.def.key == key) else { continue };
+        let opt = &s.opts[o];
+        if opt.env.is_some() || opt.def.at_launch() {
+            continue;
+        }
+        let Some(choice) = opt.def.choices.iter().position(|c| c.text == text) else { continue };
+        if opt.wanted == Some(choice) {
+            continue;
+        }
+        out.push((o, choice, opt.text(opt.wanted).to_owned()));
+    }
+    out
+}
 
 /// The tab a setting is shown on, by its key. Anything not named here is a
 /// world option (the largest group), so a new setting always has a place.
@@ -162,6 +250,8 @@ pub(super) struct Menu {
     swallow: bool,
     /// A line for the next panel (status / feedback note).
     note: Option<String>,
+    /// When the panel was last drawn: the live strip is drawn anew twice a second.
+    refreshed: Option<Instant>,
 }
 
 /// The options of settings page `page`, by index into the state's: not one given
@@ -327,7 +417,7 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
         if s.menu.open {
             show(s);
         }
-    } else if fov::mouse(s) {
+    } else if fov::mouse(s) || s.menu.refreshed.is_none_or(|t| t.elapsed() >= REFRESH_EVERY) {
         show(s);
     }
     true
@@ -566,6 +656,10 @@ fn act_on(s: &mut State, act: u32) {
         act_on_controls(s, act);
         return;
     }
+    if page == PRESETS_PAGE {
+        act_on_presets(s, act);
+        return;
+    }
     let list = on_page(s, page);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let Some(&o) = list.get(at) else { return };
@@ -708,6 +802,97 @@ fn when_text(when: When) -> (&'static str, Tone) {
         When::Now => ("now", Tone::Now),
         When::Reset => ("now, resets", Tone::Now),
         When::Start(_) => ("next start", Tone::Later),
+    }
+}
+
+/// The strip under the tab bar: shown frames a second, card and PC memory,
+/// and a bar for the card's memory against its budget.
+fn live_rows() -> Vec<Row> {
+    let live = overlay::perf::live();
+    let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+    let fps = live.fps.map_or_else(|| "- fps".to_owned(), |f| format!("{f:.0} fps"));
+    let mut spans = vec![span(1, fps, Tone::Heading)];
+    match live.vram {
+        Some((used, budget)) if budget > 0 => {
+            let tone = if used * 10 >= budget * 9 { Tone::Fixed } else { Tone::Value };
+            spans.push(span(14, format!("VRAM {:.1} / {:.1} GB", gb(used), gb(budget)), tone));
+        }
+        _ => spans.push(span(14, "VRAM -", Tone::Dim)),
+    }
+    spans.push(span(44, format!("RAM {:.1} GB", gb(live.ram)), Tone::Dim));
+    let mut rows = vec![row(Band::Plain, spans)];
+    if let Some((used, budget)) = live.vram.filter(|&(_, b)| b > 0) {
+        let share = ((used as f64 / budget as f64).clamp(0.0, 1.0) * 65535.0) as u16;
+        let colour = if used * 10 >= budget * 9 { [230, 130, 60] } else { [90, 200, 150] };
+        rows.push(row(Band::Meter { parts: vec![(share, colour)], mark: None, thick: 2 }, Vec::new()));
+    }
+    rows
+}
+
+fn show_presets(s: &mut State) {
+    let at = s.menu.cursor[PRESETS_PAGE].min(PRESETS.len() - 1);
+    let mut rows = vec![title_bar(PRESETS_PAGE)];
+    rows.extend(live_rows());
+    rows.push(row(Band::Plain, vec![span(1, PAGE_ABOUT[PRESETS_PAGE], Tone::Dim)]));
+    rows.push(rule());
+    for (i, preset) in PRESETS.iter().enumerate() {
+        let n = preset_changes(s, preset).len();
+        let band = if i == at { Band::Selected } else { Band::Plain };
+        let tone = if i == at { Tone::Heading } else { Tone::Text };
+        let (text, text_tone) = if n == 0 { ("already set".to_owned(), Tone::Now) } else { (format!("{n} changes"), Tone::Value) };
+        rows.push(row(band, vec![span(LABEL_AT, preset.name, tone), span(VALUE_AT, text, text_tone)]));
+    }
+    rows.push(rule());
+    for line in wrap(PRESETS[at].about, (COLUMNS - 2) as usize).into_iter().take(2) {
+        rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
+    }
+    let changes = preset_changes(s, &PRESETS[at]);
+    for (o, choice, was) in changes.iter().take(6) {
+        let def = s.opts[*o].def;
+        rows.push(row(
+            Band::Plain,
+            vec![
+                span(LABEL_AT, def.label, Tone::Dim),
+                span(VALUE_AT, format!("{was} > {}", def.choices[*choice].text), Tone::Later),
+            ],
+        ));
+    }
+    if changes.len() > 6 {
+        rows.push(row(Band::Plain, vec![span(LABEL_AT, format!("and {} more", changes.len() - 6), Tone::Dim)]));
+    }
+    if let Some(note) = s.menu.note.clone() {
+        rows.push(row(Band::Plain, vec![span(1, note, Tone::Later)]));
+    }
+    rows.push(rule());
+    rows.push(row(Band::Plain, vec![span(1, "Up/Down move   Left/Right tab   A/Enter apply   B/Esc close", Tone::Dim)]));
+    overlay::show(Panel { columns: COLUMNS, rows });
+}
+
+fn act_on_presets(s: &mut State, act: u32) {
+    let at = s.menu.cursor[PRESETS_PAGE].min(PRESETS.len() - 1);
+    s.menu.note = None;
+    if act & UP != 0 {
+        s.menu.cursor[PRESETS_PAGE] = (at + PRESETS.len() - 1) % PRESETS.len();
+    } else if act & DOWN != 0 {
+        s.menu.cursor[PRESETS_PAGE] = (at + 1) % PRESETS.len();
+    } else if act & (LEFT | PREV_PAGE) != 0 {
+        s.menu.page = (PRESETS_PAGE + PAGE_COUNT - 1) % PAGE_COUNT;
+    } else if act & (RIGHT | NEXT_PAGE) != 0 {
+        s.menu.page = (PRESETS_PAGE + 1) % PAGE_COUNT;
+    } else if act & CONFIRM != 0 {
+        let preset = &PRESETS[at];
+        let changes = preset_changes(s, preset);
+        let n = changes.len();
+        for (o, choice, _) in changes {
+            change(s, o, Some(choice));
+        }
+        s.menu.note = Some(if n == 0 {
+            format!("{} was already set.", preset.name)
+        } else {
+            format!("Applied {}: {n} settings changed.", preset.name)
+        });
+    } else if act & BACK != 0 {
+        close(s);
     }
 }
 
@@ -905,15 +1090,20 @@ fn show_controls(s: &State) {
 fn show(s: &mut State) {
     // A tab with nothing on it (a build or host that leaves its options
     // out) is skipped: the menu opens on the first tab that has some.
-    if s.menu.page != CONTROLS_PAGE && on_page(s, s.menu.page).is_empty() {
-        if let Some(first) = (0..CONTROLS_PAGE).find(|&p| !on_page(s, p).is_empty()) {
+    if s.menu.page < PRESETS_PAGE && on_page(s, s.menu.page).is_empty() {
+        if let Some(first) = (0..PRESETS_PAGE).find(|&p| !on_page(s, p).is_empty()) {
             s.menu.page = first;
         }
     }
     let page = s.menu.page;
+    s.menu.refreshed = Some(Instant::now());
     let mut previous = s.menu.slider.take();
     if page == CONTROLS_PAGE {
         show_controls(s);
+        return;
+    }
+    if page == PRESETS_PAGE {
+        show_presets(s);
         return;
     }
     let list = on_page(s, page);
@@ -921,6 +1111,7 @@ fn show(s: &mut State) {
     let top = s.menu.top[page];
     let mut rows = Vec::new();
     rows.push(title_bar(page));
+    rows.extend(live_rows());
     let about_page = PAGE_ABOUT[page];
     rows.push(row(
         Band::Plain,
@@ -1144,11 +1335,11 @@ mod tests {
         assert_eq!(category("crowd_density"), 3);
         assert_eq!(category("something_new"), 3);
         assert_eq!(category("motion_blur_limit"), 4);
-        assert!(category("reflection_quality") < CONTROLS_PAGE);
+        assert!(category("reflection_quality") < PRESETS_PAGE);
         assert_eq!(PAGE_NAMES.len(), PAGE_COUNT);
         assert_eq!(PAGE_ABOUT.len(), PAGE_COUNT);
         // Every settings tab has something on it.
-        for page in 0..CONTROLS_PAGE {
+        for page in 0..PRESETS_PAGE {
             let n = larp_game::settings::SETTINGS
                 .iter()
                 .filter(|d| category(d.key) == page && !d.at_launch() && !d.ini_only())
@@ -1158,6 +1349,25 @@ mod tests {
         // The tab bar fits the panel.
         let width: usize = PAGE_NAMES.iter().map(|n| n.len() + 3).sum::<usize>() + 12;
         assert!(width <= COLUMNS as usize, "{width}");
+    }
+
+    #[test]
+    fn presets_use_real_settings_and_choices() {
+        for preset in &PRESETS {
+            assert!(preset.name.len() < usize::from(VALUE_AT - LABEL_AT), "{}", preset.name);
+            assert!(wrap(preset.about, (COLUMNS - 2) as usize).len() <= 2, "{}", preset.name);
+            for &(key, text) in preset.set {
+                let def = larp_game::settings::SETTINGS
+                    .iter()
+                    .find(|d| d.key == key)
+                    .unwrap_or_else(|| panic!("{}: no setting {key}", preset.name));
+                assert!(
+                    def.choices.iter().any(|c| c.text == text),
+                    "{}: {key} has no choice {text}",
+                    preset.name
+                );
+            }
+        }
     }
 
     #[test]
