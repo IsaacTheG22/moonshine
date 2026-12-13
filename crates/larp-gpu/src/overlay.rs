@@ -39,6 +39,10 @@ pub enum Tone {
     Later,
     /// A colour of its own (the performance panel's memory pools).
     Rgb([u8; 3]),
+    /// A neutral label chip (the menu's own look; plain text elsewhere).
+    Chip,
+    /// Keys separated by `, `, each drawn as a key cap in the menu's own look.
+    Keys,
 }
 
 /// What a row is, which sets its height and its background.
@@ -65,6 +69,9 @@ pub enum Band {
     /// A line of key hints: runs of text split by three spaces, each
     /// starting with its key (drawn as a key cap in the menu's own look).
     Hints,
+    /// A strip of figures: each span is `Label\tValue` at its column, the
+    /// label small above the value, in the span's tone.
+    Stats,
     /// A thin bar across the row, `thick` pixels high before scaling, a
     /// pixel below the row's top: a dim track, the parts laid on it from
     /// the left (each's length in 65,535ths of the track, and its colour),
@@ -492,6 +499,8 @@ fn tone(t: Tone) -> [u8; 3] {
         Tone::Now => p.ok,
         Tone::Later => p.warn,
         Tone::Rgb(colour) => colour,
+        Tone::Chip => p.fg_muted,
+        Tone::Keys => p.fg,
     }
 }
 
@@ -501,6 +510,7 @@ fn row_height(band: &Band, look: &Look) -> u32 {
         Band::Rule => look.rule,
         Band::Bars(_) | Band::Head => 2 * look.row,
         Band::Meter { thick, .. } => u32::from(*thick) + 3,
+        Band::Stats => look.row + if look.modern { 14 } else { 0 },
         Band::Plain | Band::Hints | Band::Selected | Band::Slider { .. } => look.row,
     }
 }
@@ -655,7 +665,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 y += rh;
                 continue;
             }
-            Band::Plain | Band::Hints | Band::Head | Band::Slider { selected: false, .. } => {}
+            Band::Plain | Band::Hints | Band::Stats | Band::Head | Band::Slider { selected: false, .. } => {}
         }
         if let Band::Slider { start, end, mark, .. } = row.band {
             let edge = |col| px(look.margin + u32::from(col) * CELL_W);

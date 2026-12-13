@@ -135,7 +135,8 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                     c.rect(x, y0, x + one, y1, p.fg);
                 }
             }
-            Band::Hints => hints(&mut c, row, margin * sc, cy, sc),
+            Band::Hints => hints(&mut c, row, margin * sc, cy, sc, right),
+            Band::Stats => stats(&mut c, row, &col_x, cy, sc),
             Band::Plain | Band::Head | Band::Selected | Band::Slider { .. } => {
                 let selected = matches!(row.band, Band::Selected | Band::Slider { selected: true, .. });
                 if selected {
@@ -154,15 +155,17 @@ pub(super) fn raster(panel: &Panel, look: Look) -> Picture {
                 let mut chip_right = right - 4.0 * sc;
                 for span in &row.spans {
                     let colour = tone(span.tone);
-                    if span.column >= WHEN_AT && is_status(&span.text) {
+                    if span.column >= WHEN_AT && (is_status(&span.text) || span.tone == Tone::Chip) {
                         let size = 12.0 * sc;
                         let tw = ttf::width(&span.text, size, true);
                         let (cw, ch) = (tw + 20.0 * sc, 22.0 * sc);
-                        let neutral = span.tone == Tone::Dim;
+                        let neutral = matches!(span.tone, Tone::Dim | Tone::Chip);
                         let fill = if neutral { p.surface_hover } else { blend(p.surface, colour, 0.22) };
                         c.round(chip_right - cw, cy - ch / 2.0, chip_right, cy + ch / 2.0, ch / 2.0, fill, 1.0);
                         c.text(&span.text, chip_right - cw + 10.0 * sc, cy, size, true, colour);
                         chip_right -= cw + 8.0 * sc;
+                    } else if span.tone == Tone::Keys {
+                        keys(&mut c, &span.text, col_x(span.column), cy, sc);
                     } else if span.column >= WHEN_AT + 6 && span.tone == Tone::Dim {
                         // The "n/m" counter, against the right edge.
                         let size = 13.0 * sc;
@@ -222,7 +225,7 @@ fn header(c: &mut Canvas, row: &super::Row, left: f32, cy: f32, sc: f32, right: 
 
 /// A line of hints as key caps: each run of three spaces ends a hint, the
 /// first word of which is the key.
-fn hints(c: &mut Canvas, row: &super::Row, left: f32, cy: f32, sc: f32) {
+fn hints(c: &mut Canvas, row: &super::Row, left: f32, cy: f32, sc: f32, right: f32) {
     let p = palette();
     let Some(span) = row.spans.first() else { return };
     let mut x = left;
@@ -238,6 +241,39 @@ fn hints(c: &mut Canvas, row: &super::Row, left: f32, cy: f32, sc: f32) {
         let ls = 13.0 * sc;
         c.text(label, x, cy, ls, false, p.fg_muted);
         x += ttf::width(label, ls, false) + 20.0 * sc;
+    }
+    let tag = concat!("Moonshine ", env!("CARGO_PKG_VERSION"), " pre-release");
+    let ts = 12.0 * sc;
+    if x + ttf::width(tag, ts, false) + 24.0 * sc < right {
+        c.text(tag, right - ttf::width(tag, ts, false) - 4.0 * sc, cy, ts, false, p.fg_subtle);
+    }
+}
+
+/// Key caps for a list of keys (`W, Shift`); nothing bound is plain dim text.
+fn keys(c: &mut Canvas, list: &str, left: f32, cy: f32, sc: f32) {
+    let p = palette();
+    let mut x = left;
+    if list.starts_with('(') {
+        c.text("Not bound", x, cy, 14.0 * sc, false, p.fg_subtle);
+        return;
+    }
+    for key in list.split(", ").map(str::trim).filter(|k| !k.is_empty()) {
+        let size = 13.0 * sc;
+        let (kw, kh) = (ttf::width(key, size, true) + 18.0 * sc, 24.0 * sc);
+        c.round(x, cy - kh / 2.0, x + kw, cy + kh / 2.0, 6.0 * sc, p.border_strong, 1.0);
+        c.round(x + sc, cy - kh / 2.0 + sc, x + kw - sc, cy + kh / 2.0 - 2.0 * sc, 5.0 * sc, p.surface_hover, 1.0);
+        c.text(key, x + 9.0 * sc, cy - sc, size, true, p.fg);
+        x += kw + 6.0 * sc;
+    }
+}
+
+/// The figures strip: a tile for each span, its label above its value.
+fn stats(c: &mut Canvas, row: &super::Row, col_x: &dyn Fn(u16) -> f32, cy: f32, sc: f32) {
+    for span in &row.spans {
+        let (label, value) = span.text.split_once('\t').unwrap_or(("", &span.text));
+        let x = col_x(span.column);
+        c.text(&label.to_uppercase(), x, cy - 10.0 * sc, 10.5 * sc, true, palette().fg_subtle);
+        c.text(value, x, cy + 7.0 * sc, 17.0 * sc, true, tone(span.tone));
     }
 }
 
@@ -280,7 +316,7 @@ mod tests {
         let Some(path) = std::env::var_os("LARP_PREVIEW") else { return };
         let mut rows = vec![Row {
             band: Band::Title,
-            spans: ["Display", "Upscale", "Light", "World", "FX", "Presets", "Controls"]
+            spans: ["Display", "Upscale", "Light", "World", "FX", "Presets", "Controls", "Keybinds"]
                 .iter()
                 .enumerate()
                 .scan(12u16, |col, (i, n)| {
@@ -293,7 +329,7 @@ mod tests {
                     v
                 }),
         }];
-        rows.push(Row { band: Band::Plain, spans: vec![span(1, "42 fps", Tone::Heading), span(14, "VRAM 11.2 / 14.9 GB", Tone::Value), span(44, "RAM 18.4 GB", Tone::Dim)] });
+        rows.push(Row { band: Band::Stats, spans: vec![span(2, "Frame rate\t42 fps", Tone::Heading), span(16, "Video memory\t11.2 / 14.9 GB", Tone::Value), span(36, "System memory\t18.4 GB", Tone::Text)] });
         rows.push(Row { band: Band::Meter { parts: vec![(49000, [90, 200, 150])], mark: None, thick: 2 }, spans: vec![] });
         rows.push(Row { band: Band::Plain, spans: vec![span(1, "Shadows, ray tracing, lighting and reflections.", Tone::Dim), span(66, "1/28", Tone::Dim)] });
         rows.push(Row { band: Band::Rule, spans: vec![] });
@@ -304,6 +340,8 @@ mod tests {
                 spans: vec![span(2, l, if i == 1 { Tone::Heading } else { Tone::Text }), span(34, v, Tone::Value), span(60, w, *t)],
             });
         }
+        rows.push(Row { band: Band::Plain, spans: vec![span(2, "Weapon wheel", Tone::Text), span(34, "Tab, Mouse4", Tone::Keys), span(60, "Combat", Tone::Chip)] });
+        rows.push(Row { band: Band::Plain, spans: vec![span(2, "Horn", Tone::Text), span(34, "(unbound)", Tone::Keys), span(60, "Vehicle", Tone::Chip)] });
         rows.push(Row { band: Band::Slider { selected: false, start: 34, end: 57, mark: 30000 }, spans: vec![span(2, "First-person FOV", Tone::Text), span(21, "default", Tone::Value), span(60, "[Reset]", Tone::Dim), span(70, "now", Tone::Now)] });
         rows.push(Row { band: Band::Rule, spans: vec![] });
         rows.push(Row { band: Band::Plain, spans: vec![span(1, "Quality of the sun's shadows.", Tone::Text)] });

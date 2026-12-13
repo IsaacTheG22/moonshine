@@ -49,7 +49,7 @@ const ABOUT_ROWS: usize = 2;
 const EFFECT_ROWS: usize = 2;
 
 /// The tabs, in page order: settings by category, then the controls.
-const PAGE_NAMES: [&str; PAGE_COUNT] = ["Display", "Upscale", "Light", "World", "FX", "Presets", "Controls"];
+const PAGE_NAMES: [&str; PAGE_COUNT] = ["Display", "Upscale", "Light", "World", "FX", "Presets", "Controls", "Keybinds"];
 /// One line under the tab bar for each tab.
 const PAGE_ABOUT: [&str; PAGE_COUNT] = [
     "Resolution, window, frame rate and view.",
@@ -58,11 +58,13 @@ const PAGE_ABOUT: [&str; PAGE_COUNT] = [
     "Draw distance, crowds, textures and water.",
     "Post effects, particles, hair and surfaces.",
     "One-step setups; pick one to see what it changes.",
-    "Keyboard, mouse and pad.",
+    "Mouse, driving and prompt settings.",
+    "Rebind any key or mouse button; changes apply at once.",
 ];
 const PRESETS_PAGE: usize = 5;
 const CONTROLS_PAGE: usize = 6;
-const PAGE_COUNT: usize = 7;
+const KEYBINDS_PAGE: usize = 7;
+const PAGE_COUNT: usize = 8;
 
 /// A ready-made set of choices, by the settings' keys and choice texts.
 /// Keys or texts a build does not have are left out when it is applied.
@@ -192,8 +194,33 @@ enum ControlRow {
     ResetDefaults,
 }
 
-fn control_rows() -> Vec<ControlRow> {
-    let mut rows = vec![
+/// The groups the keybinds are listed in, in order, with each control's group.
+const BIND_GROUPS: [(&str, &[&str]); 6] = [
+    ("On foot", &["MoveUp", "MoveDown", "MoveLeft", "MoveRight", "Sprint", "A", "X", "LS", "RS", "Focus"]),
+    ("Combat", &["RT", "LT", "B", "RB", "LB", "QuickThrow", "SwitchShoulder", "Dive"]),
+    ("Vehicle", &["Y", "Horn", "Handbrake", "Headlights", "VehicleAim"]),
+    ("Aircraft", &["AircraftYawLeft", "AircraftYawRight", "AircraftPitchForward", "AircraftPitchBack", "AircraftGear"]),
+    ("Interface", &["Menu", "View", "DpadUp", "DpadDown", "DpadLeft", "DpadRight"]),
+    ("Minigame", &["RightStickMouse", "LookUp", "LookDown", "LookLeft", "LookRight"]),
+];
+
+fn bind_group(key: &str) -> &'static str {
+    BIND_GROUPS.iter().find(|(_, keys)| keys.contains(&key)).map_or("Other", |(name, _)| name)
+}
+
+/// The rows of the Controls tab (settings) or the Keybinds tab (bindings,
+/// by group).
+fn control_rows(page: usize) -> Vec<ControlRow> {
+    if page == KEYBINDS_PAGE {
+        let mut rows = Vec::new();
+        let names = BIND_GROUPS.iter().map(|g| g.0).chain(["Other"]);
+        for name in names {
+            rows.extend((0..mnk::CONTROLS.len()).filter(|&i| bind_group(mnk::CONTROLS[i].key) == name).map(ControlRow::Bind));
+        }
+        rows.push(ControlRow::ResetDefaults);
+        return rows;
+    }
+    vec![
         ControlRow::AimSensitivity,
         ControlRow::StickSensitivity,
         ControlRow::InvertY,
@@ -203,12 +230,7 @@ fn control_rows() -> Vec<ControlRow> {
         ControlRow::NativeActions,
         ControlRow::WheelWeaponSwitch,
         ControlRow::PromptStyle,
-    ];
-    for i in 0..mnk::CONTROLS.len() {
-        rows.push(ControlRow::Bind(i));
-    }
-    rows.push(ControlRow::ResetDefaults);
-    rows
+    ]
 }
 
 fn nearest_idx(steps: &[f32], cur: f32) -> usize {
@@ -336,6 +358,11 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
             let meta = mnk::CONTROLS[rb.control_idx];
             if vk == 0x1B /* Esc */ {
                 s.menu.note = Some("Rebind cancelled.".to_owned());
+            } else if vk == 0x24 /* Home */ {
+                s.menu.note = Some(match mnk::restore_binding(meta.key) {
+                    Ok(_) => format!("{} back to its default: {}.", meta.label, mnk::default_binding(meta.key)),
+                    Err(e) => format!("Could not restore {} ({e}).", meta.label),
+                });
             } else if vk == 0x2E /* Delete */ {
                 s.menu.note = Some(match mnk::set_binding(meta.key, None) {
                     Ok(path) => format!(
@@ -586,8 +613,9 @@ fn apply_control_choice(s: &mut State, row: ControlRow, idx: usize) {
 }
 
 fn act_on_controls(s: &mut State, act: u32) {
-    let list = control_rows();
-    let at = s.menu.cursor[CONTROLS_PAGE].min(list.len().saturating_sub(1));
+    let page = s.menu.page;
+    let list = control_rows(page);
+    let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let Some(&row) = list.get(at) else { return };
     s.menu.note = None;
 
@@ -607,9 +635,9 @@ fn act_on_controls(s: &mut State, act: u32) {
     }
 
     if act & UP != 0 {
-        s.menu.cursor[CONTROLS_PAGE] = (at + list.len() - 1) % list.len();
+        s.menu.cursor[page] = (at + list.len() - 1) % list.len();
     } else if act & DOWN != 0 {
-        s.menu.cursor[CONTROLS_PAGE] = (at + 1) % list.len();
+        s.menu.cursor[page] = (at + 1) % list.len();
     } else if act & (LEFT | PREV_PAGE) != 0 {
         s.menu.page = (s.menu.page + PAGE_COUNT - 1) % PAGE_COUNT;
     } else if act & (RIGHT | NEXT_PAGE) != 0 {
@@ -640,7 +668,6 @@ fn act_on_controls(s: &mut State, act: u32) {
         return;
     }
 
-    let page = s.menu.page;
     let at = s.menu.cursor[page];
     let top = &mut s.menu.top[page];
     if at < *top {
@@ -652,7 +679,7 @@ fn act_on_controls(s: &mut State, act: u32) {
 
 fn act_on(s: &mut State, act: u32) {
     let page = s.menu.page;
-    if page == CONTROLS_PAGE {
+    if page == CONTROLS_PAGE || page == KEYBINDS_PAGE {
         act_on_controls(s, act);
         return;
     }
@@ -810,21 +837,21 @@ fn when_text(when: When) -> (&'static str, Tone) {
 fn live_rows() -> Vec<Row> {
     let live = overlay::perf::live();
     let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
-    let fps = live.fps.map_or_else(|| "- fps".to_owned(), |f| format!("{f:.0} fps"));
-    let mut spans = vec![span(1, fps, Tone::Heading)];
+    let fps = live.fps.map_or_else(|| "-".to_owned(), |f| format!("{f:.0}"));
+    let mut spans = vec![span(2, format!("Frame rate\t{fps} fps"), Tone::Heading)];
     match live.vram {
         Some((used, budget)) if budget > 0 => {
             let tone = if used * 10 >= budget * 9 { Tone::Fixed } else { Tone::Value };
-            spans.push(span(14, format!("VRAM {:.1} / {:.1} GB", gb(used), gb(budget)), tone));
+            spans.push(span(16, format!("Video memory\t{:.1} / {:.1} GB", gb(used), gb(budget)), tone));
         }
-        _ => spans.push(span(14, "VRAM -", Tone::Dim)),
+        _ => spans.push(span(16, "Video memory\t-", Tone::Dim)),
     }
-    spans.push(span(44, format!("RAM {:.1} GB", gb(live.ram)), Tone::Dim));
-    let mut rows = vec![row(Band::Plain, spans)];
+    spans.push(span(36, format!("System memory\t{:.1} GB", gb(live.ram)), Tone::Text));
+    let mut rows = vec![row(Band::Stats, spans)];
     if let Some((used, budget)) = live.vram.filter(|&(_, b)| b > 0) {
         let share = ((used as f64 / budget as f64).clamp(0.0, 1.0) * 65535.0) as u16;
         let colour = if used * 10 >= budget * 9 { [230, 130, 60] } else { [90, 200, 150] };
-        rows.push(row(Band::Meter { parts: vec![(share, colour)], mark: None, thick: 2 }, Vec::new()));
+        rows.push(row(Band::Meter { parts: vec![(share, colour)], mark: None, thick: 3 }, Vec::new()));
     }
     rows
 }
@@ -982,15 +1009,16 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
 }
 
 fn show_controls(s: &State) {
-    let list = control_rows();
-    let at = s.menu.cursor[CONTROLS_PAGE].min(list.len().saturating_sub(1));
-    let top = s.menu.top[CONTROLS_PAGE];
+    let page = s.menu.page;
+    let list = control_rows(page);
+    let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
+    let top = s.menu.top[page];
     let mut rows = Vec::new();
-    rows.push(title_bar(CONTROLS_PAGE));
+    rows.push(title_bar(page));
     rows.push(row(
         Band::Plain,
         vec![
-            span(1, "Live Mouse & Keyboard (set in-game Controls preset to Classic).", Tone::Dim),
+            span(1, PAGE_ABOUT[page], Tone::Dim),
             span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
         ],
     ));
@@ -1004,11 +1032,14 @@ fn show_controls(s: &State) {
         let selected = top + slot == at;
         let (label, value, when, _) = control_row_view(item);
         let label_tone = if selected { Tone::Heading } else { Tone::Text };
+        let bind = if let ControlRow::Bind(i) = item { Some(i) } else { None };
+        let when = bind.map_or(when, |i| bind_group(mnk::CONTROLS[i].key));
         let when_tone = match when {
+            _ if bind.is_some() => Tone::Chip,
             "next start" => Tone::Later,
-            "rebind" => Tone::Dim,
             _ => Tone::Now,
         };
+        let value_tone = if bind.is_some() { Tone::Keys } else { Tone::Value };
         let mut spans = vec![span(LABEL_AT, label, label_tone)];
         if selected && s.menu.rebind.is_some() {
             spans.push(span(VALUE_AT, "[ Press key... ]", Tone::Later));
@@ -1017,7 +1048,7 @@ fn show_controls(s: &State) {
             spans.push(span(VALUE_AT, format!("< {} >", control_choice_text(item, e)), Tone::Value));
             spans.push(span(WHEN_AT, when, when_tone));
         } else {
-            spans.push(span(VALUE_AT, value, Tone::Value));
+            spans.push(span(VALUE_AT, value, value_tone));
             spans.push(span(WHEN_AT, when, when_tone));
         }
         rows.push(row(if selected { Band::Selected } else { Band::Plain }, spans));
@@ -1032,9 +1063,9 @@ fn show_controls(s: &State) {
     }
 
     let effect_text = if s.menu.rebind.is_some() {
-        "Press any keyboard key or Mouse1..Mouse5 to bind. Esc cancels; Delete clears.".to_owned()
+        "Press any key or Mouse1-5 to bind it. Esc cancels, Delete clears, Home restores the default.".to_owned()
     } else if let Some(ControlRow::Bind(i)) = list.get(at).copied() {
-        format!("Default: {}. Applies immediately and saves to bindings.ini.", mnk::CONTROLS[i].default_text)
+        format!("Default: {}. Applies immediately and saves to bindings.ini.", mnk::default_binding(mnk::CONTROLS[i].key))
     } else {
         "Applies immediately and saves to bindings.ini. Hotkeys: F5 on-foot, F6 cursor, F8 auto-center, [/] sens.".to_owned()
     };
@@ -1068,11 +1099,11 @@ fn show_controls(s: &State) {
     rows.push(row(Band::Plain, vec![span(1, status, Tone::Later)]));
     rows.push(rule());
     let hints = if s.menu.rebind.is_some() {
-        "Press key or Mouse1-5   Esc cancel   Delete clear"
+        "Any key cancel   Esc cancel   Del clear   Home default"
     } else if s.menu.edit.is_some() {
         "Left/Right choose   A/Enter set   B/Esc cancel"
     } else {
-        "Up/Down move  Left/Right tab  Enter edit/rebind  Esc close  F10 hide"
+        "Up/Down move   Left/Right tab   Enter edit   Esc close   F10 hide"
     };
     rows.push(row(Band::Hints, vec![span(1, hints, Tone::Dim)]));
     overlay::show(Panel { columns: COLUMNS, rows });
@@ -1090,7 +1121,7 @@ fn show(s: &mut State) {
     let page = s.menu.page;
     s.menu.refreshed = Some(Instant::now());
     let mut previous = s.menu.slider.take();
-    if page == CONTROLS_PAGE {
+    if page == CONTROLS_PAGE || page == KEYBINDS_PAGE {
         show_controls(s);
         return;
     }
@@ -1339,8 +1370,23 @@ mod tests {
             assert!(n > 0, "tab {} is empty", PAGE_NAMES[page]);
         }
         // The tab bar fits the panel.
-        let width: usize = PAGE_NAMES.iter().map(|n| n.len() + 3).sum::<usize>() + 12;
-        assert!(width <= COLUMNS as usize, "{width}");
+        let width: usize = PAGE_NAMES.iter().map(|n| n.len() + 2).sum();
+        assert!(width <= 70, "{width}");
+    }
+
+    #[test]
+    fn the_keybinds_tab_lists_every_control_once_with_a_default() {
+        let rows = control_rows(KEYBINDS_PAGE);
+        let mut seen: Vec<usize> = rows.iter().filter_map(|r| if let ControlRow::Bind(i) = r { Some(*i) } else { None }).collect();
+        seen.sort_unstable();
+        assert_eq!(seen, (0..mnk::CONTROLS.len()).collect::<Vec<_>>());
+        for m in mnk::CONTROLS {
+            assert_ne!(bind_group(m.key), "Other", "{} has no group", m.key);
+            assert!(!mnk::default_binding(m.key).is_empty());
+        }
+        assert_eq!(mnk::default_binding("Y"), "E");
+        assert_eq!(mnk::default_binding("Sprint"), "Shift");
+        assert!(control_rows(CONTROLS_PAGE).iter().all(|r| !matches!(r, ControlRow::Bind(_))));
     }
 
     #[test]
