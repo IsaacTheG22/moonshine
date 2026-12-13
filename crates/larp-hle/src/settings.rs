@@ -849,7 +849,10 @@ pub unsafe fn applying(block: *mut u8) {
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
-        match o.written() {
+        // After a run that lost the card, the riskiest options are shown at
+        // their lowest level for this run (the saved choice is kept).
+        let held_back = larp_gpu::autosafe::demoted(o.def.key).then(|| o.def.choices[0].value);
+        match held_back.or_else(|| o.written()) {
             None => {
                 if first
                     || o.title.is_none()
