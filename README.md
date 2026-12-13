@@ -4,19 +4,19 @@
 
 [Legal notice](#legal-notice-what-this-repository-does-and-does-not-contain) · [Content policy](CONTENT_POLICY.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License: GPL-3.0-or-later](LICENSE)
 
-**Moonshine** is an open-source Xbox Series compatibility layer for Windows x64, built to run a title from a copy you supply. It is aimed at NVIDIA RTX GPUs with Intel or AMD CPUs, and focuses on three things:
+**Moonshine** is an open-source Xbox Series compatibility layer for Windows x64, built to run a title from a copy you supply. It supports **NVIDIA RTX GPUs only**, with **both Intel and AMD CPUs**, and focuses on three things:
 
 1. **Visual stability**: no flicker, black blocks, outlines, grain or halos.
 2. **Seamless keyboard and mouse**: it works out of the box, with no setup needed.
 3. **Performance**: the first-release goal is **40 fps native on the Series X profile with full hardware ray tracing**, at the game's native settings.
 
-Moonshine is an independent fork of [VODKA](https://github.com/skuza-oss/vodka) (v0.7.0 base, by **skuza**), itself a fork of `larp`. It is licensed GPL-3.0-or-later. Full credit to every upstream project is in [License and credits](#license-and-credits).
+Moonshine is an independent open-source fork (see [License and credits](#license-and-credits) for the project it is based on). It is licensed GPL-3.0-or-later. Full credit to every upstream project is in [License and credits](#license-and-credits).
 
 ## Status
 
-**Moonshine has no release yet.** Right now this repository is VODKA v0.7.0 with a new name, documentation and legal files; the Moonshine-specific work has not been built. In particular:
+**Moonshine has no release yet.** Right now this repository is the upstream v0.7.0 code with a new name, documentation and legal files; most Moonshine-specific work has not been built. In particular:
 
-- The program, launcher and file names in this README (`vodka.exe`, `vodka-launcher.exe`, `vodka-win64.zip` and so on) are still the inherited ones and will be renamed before the first release.
+- The program, launcher and file names in this README (`moonshine.exe`, `moonshine-launcher.exe`, `moonshine-win64.zip` and so on) are still the inherited ones and will be renamed before the first release.
 - The [Performance](#performance) tables below are **placeholders**. They contain no measurements yet.
 - Features described below are what the inherited code does today, not what Moonshine promises.
 
@@ -37,9 +37,9 @@ Moonshine is not affiliated with, authorised by, or endorsed by any game develop
 
 ## Requirements
 
-- **NVIDIA GeForce RTX** is the tested Windows configuration. **AMD Radeon RDNA 2 and newer** support is experimental. Start with FSR and leave NVIDIA features off. GPUs without mesh shaders may show missing objects. Intel graphics remain unverified.
-- On supported Radeon RX 6000 and 7000 cards, the launcher and game enable the car glass shader by default. If the driver crashes while preparing this shader, set `LARP_AMD_GLASS_PREPASS=0` before starting the launcher. The shader stays off by default on RX 9000 and unrecognized Radeon devices.
-- Windows 10 or 11 x64 and an x86-64-v3 CPU with AVX2. For experimental Linux support, see the [Linux guide](linux/README.md).
+- **NVIDIA GeForce RTX GPU (required).** Moonshine supports NVIDIA GPUs only. AMD Radeon and Intel graphics are not supported, and some inherited code paths for them are disabled and unmaintained.
+- **Intel or AMD CPU** with x86-64-v3 (AVX2). Both vendors are supported and tuned for, including Intel hybrid (P/E-core) parts and AMD Ryzen with large caches.
+- Windows 10 or 11 x64. Linux and macOS are not supported (the inherited Linux scripts in `linux/` are unmaintained).
 - A Direct3D 12 GPU and driver with enhanced barriers, Shader Model 6.6, Resource Binding Tier 3 for direct descriptor indexing, and support for 32-lane waves. Hardware ray tracing requires DXR. The benchmark below used an RTX 3070 and the Series S preset. Other GPUs, drivers, and the Series X preset may behave differently. [Direct3D 12 descriptor indexing requirements](https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html#device-capability).
 - On Windows, Microsoft Direct3D 12 Agility SDK 1.620.2 beside the executable. The downloader also offers DLSS, FidelityFX, Streamline, and SDL3 for the features you use.
 
@@ -49,7 +49,7 @@ Moonshine has no packaged release yet, so there is no installer or ZIP to downlo
 
 You supply your own copy of the title. This repository and its releases never include one.
 
-To keep launcher settings beside the executable, create an empty file named `vodka-portable.txt` next to `vodka-launcher.exe` before first launch. Existing saves and settings stay where they are.
+To keep launcher settings beside the executable, create an empty file named `moonshine-portable.txt` next to `moonshine-launcher.exe` before first launch. Existing saves and settings stay where they are.
 
 New installations follow the Windows display language. Choose **Settings → Game & Paths → Launcher Language** to switch languages or return to **System Default**. This setting only changes the launcher. The game has its own text and subtitle setting.
 
@@ -61,11 +61,11 @@ If the mouse pointer stays visible while you use a controller, try setting `LARP
 
 ### GUI launcher
 
-Keep `vodka-launcher.exe` beside `vodka.exe`. Start on **Play**, choose your game folder and install the recommended files under **Runtimes**. Use **Repair** for files that fail verification. Set graphics options on **Play** and remap keys in **Settings → Controls**. Changes save automatically. If the launcher reports a missing Microsoft Edge WebView2 Runtime, install or repair the Evergreen Runtime and reopen the launcher. The `vodka.exe` command line works without WebView2.
+Keep `moonshine-launcher.exe` beside `moonshine.exe`. Start on **Play**, choose your game folder and install the recommended files under **Runtimes**. Use **Repair** for files that fail verification. Set graphics options on **Play** and remap keys in **Settings → Controls**. Changes save automatically. If the launcher reports a missing Microsoft Edge WebView2 Runtime, install or repair the Evergreen Runtime and reopen the launcher. The `moonshine.exe` command line works without WebView2.
 
 To watch the opening videos, turn off **Settings → Game & Paths → Skip Intro Movies** before starting the game.
 
-**Go back to an older version** in **Settings → Game & Paths → Previous versions**. Select an eligible stable release from v0.4.15 onward, then confirm **Install and restart**. This changes the launcher and runtime together. (Inherited from VODKA: until Moonshine has its own releases and update channel, this feature is not set up for Moonshine.) Game files, saves and caches stay in place. Older launchers may ignore newer settings, so keep a copy of custom settings and shaders. Use **Check updates** to return to the latest release.
+**Go back to an older version** in **Settings → Game & Paths → Previous versions**. Select an eligible stable release from v0.4.15 onward, then confirm **Install and restart**. This changes the launcher and runtime together. (Inherited from upstream: until Moonshine has its own releases and update channel, this feature is not set up for Moonshine.) Game files, saves and caches stay in place. Older launchers may ignore newer settings, so keep a copy of custom settings and shaders. Use **Check updates** to return to the latest release.
 
 ### First-person camera
 
@@ -87,10 +87,10 @@ $env:LARP_MFG_UNLOCKER = Join-Path $PWD.Path 'mfg\MFGUnlocker.dll'
 $env:LARP_FSR_PATH = Join-Path $PWD.Path 'fsr'
 $env:LARP_RESOLUTION = '1920x1080'
 $env:LARP_FRAME_RATE = '60'
-.\vodka.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-s
+.\moonshine.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-s
 ```
 
-Run `.\vodka.exe config` to see the active data and cache paths. On Windows they default to `%LOCALAPPDATA%\larp\data` and `%LOCALAPPDATA%\larp\cache`. If a `data` or `cache` folder already exists beside `vodka.exe`, as in a portable installation, that folder is used instead, and the launcher picks it up on first run too. Set `LARP_DATA_DIR` and `LARP_CACHE_DIR` to use other locations outside the source checkout.
+Run `.\moonshine.exe config` to see the active data and cache paths. On Windows they default to `%LOCALAPPDATA%\larp\data` and `%LOCALAPPDATA%\larp\cache`. If a `data` or `cache` folder already exists beside `moonshine.exe`, as in a portable installation, that folder is used instead, and the launcher picks it up on first run too. Set `LARP_DATA_DIR` and `LARP_CACHE_DIR` to use other locations outside the source checkout.
 
 ### Native DLSS Frame Generation on RTX 20/30/40/50 (Built-in MFG-Unlocker)
 
@@ -120,11 +120,11 @@ FSR is also available for both upscaler and frame generator (`frame_generator = 
 
 ### PC Setup
 
-The launcher's **PC Setup** page checks the usual causes of crashes and low frame rates: pagefile, NVIDIA shader cache profile, which GPU runs `vodka.exe` on PCs with two GPUs, hardware-accelerated GPU scheduling, driver version, game files, controller remappers, overlays, RAM and disk space, plus settings for your card's VRAM. **Apply all recommended** fixes them in one go (pagefile and GPU scheduling ask for administrator approval and a restart). Coming from LarpCity? The same page finds your LarpCity saves and imports them, backing up VODKA's own saves first.
+The launcher's **PC Setup** page checks the usual causes of crashes and low frame rates: pagefile, NVIDIA shader cache profile, which GPU runs `moonshine.exe` on PCs with two GPUs, hardware-accelerated GPU scheduling, driver version, game files, controller remappers, overlays, RAM and disk space, plus settings for your card's VRAM. **Apply all recommended** fixes them in one go (pagefile and GPU scheduling ask for administrator approval and a restart). Coming from LarpCity? The same page finds your LarpCity saves and imports them, backing up VODKA's own saves first.
 
 ### Mods
 
-Open **Mods** in the launcher and select **Open folder**. Copy trusted `.dll` or `.asi` files directly into the `mods` folder beside `vodka.exe`. Return to the launcher to refresh the list. Mods can access your files and run code on your PC.
+Open **Mods** in the launcher and select **Open folder**. Copy trusted `.dll` or `.asi` files directly into the `mods` folder beside `moonshine.exe`. Return to the launcher to refresh the list. Mods can access your files and run code on your PC.
 
 Close the game before switching mods on or off. The next launch uses the enabled files. Check **Console** for load errors. The optional extra folder is searched first. Duplicate names can be skipped, and ViceHook manages nearby ASI files.
 
@@ -134,13 +134,13 @@ For command-line use, `LARP_MODS_DIR` adds a search folder and `LARP_NO_MODS=1` 
 
 ### Ultrawide (built-in VI-Ultrawide)
 
-Turn on **Ultrawide** in the launcher's Graphics page (or set `LARP_ULTRAWIDE=1`) to play at your monitor's own resolution: 21:9, 32:9 or any other shape, with the HUD and menus laid out for it and the loading art fitted. It is [VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) by **outcome**, built into `vodka.exe` (no `dxgi.dll` needed). Its options (a fixed `res_x`/`res_y` instead of the monitor's, `fov_scale`, `hud_scale`, `disable_upscaling`, ...) are in `ultrawide\uw-options.ini` beside `vodka.exe`, created on the first start with it on. Off by default; 16:9 players need nothing.
+Turn on **Ultrawide** in the launcher's Graphics page (or set `LARP_ULTRAWIDE=1`) to play at your monitor's own resolution: 21:9, 32:9 or any other shape, with the HUD and menus laid out for it and the loading art fitted. It is [VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) by **outcome**, built into `moonshine.exe` (no `dxgi.dll` needed). Its options (a fixed `res_x`/`res_y` instead of the monitor's, `fov_scale`, `hud_scale`, `disable_upscaling`, ...) are in `ultrawide\uw-options.ini` beside `moonshine.exe`, created on the first start with it on. Off by default; 16:9 players need nothing.
 
 **Ultrawide and 16:10 monitors** — Choose **3440×1440** or a 16:10 size under **Resolution**, or set `LARP_RESOLUTION` to a preset such as `3440x1440`. These presets use VI-Ultrawide’s resolution, aspect ratio and UI fixes automatically, even with the Ultrawide toggle off. They ignore `uw-options.ini`. To return to a standard mode, turn off Ultrawide and choose Default or a 16:9 resolution.
 
 ### Native PC Keyboard & Mouse Controls
 
-The inherited VODKA v0.7.0 code ships with native 1:1 raw mouse aiming, context-aware per-seat driving/boat/aircraft controls, surgical native RAGE actions (`H` headlights, `G` quick throw/detonate, `X` swap camera shoulder, `Ctrl` underwater dive, `RMB` drive-by aim without braking, scroll-wheel weapon switching, 0 ms minigame right-stick detection), PC keyboard key-cap / PlayStation button prompts, and a live in-game **`F10 → Controls`** editor (ported from `CNF-Mouse-Keyboard`, `Night6767/NativeKeyboardandMouse`, `Darner`, and `larpcity/larp`, GPL-3.0-or-later).
+The inherited upstream code ships with native 1:1 raw mouse aiming, context-aware per-seat driving/boat/aircraft controls, surgical native RAGE actions (`H` headlights, `G` quick throw/detonate, `X` swap camera shoulder, `Ctrl` underwater dive, `RMB` drive-by aim without braking, scroll-wheel weapon switching, 0 ms minigame right-stick detection), PC keyboard key-cap / PlayStation button prompts, and a live in-game **`F10 → Controls`** editor (ported from `CNF-Mouse-Keyboard`, `Night6767/NativeKeyboardandMouse`, `Darner`, and `larpcity/larp`, GPL-3.0-or-later).
 
 Keep your current controller scheme. With the default keyboard bindings, use **Shift** to run, **Space** to jump or use the handbrake, **Ctrl** to crouch or lean, **N** for the horn, and **Enter** to confirm menus. For automatic repeated taps, assign **Shift** to **Auto-Sprint Key** and choose **Tap A** under **Sprint Mode**. To mute controller feedback, set **Vibration & Haptics Strength** to **0** in the game's controller settings.
 
@@ -172,7 +172,7 @@ All five shader/hook toggles default to **On** (leaving the title's look and ful
 
 ## Performance
 
-> **Placeholder: no Moonshine build exists yet, so nothing here has been measured.** Rows marked `TBD` are filled in once the first Moonshine build is benchmarked. VODKA's own published figures were measured by its authors on different hardware and are not Moonshine results, so they are not repeated here; see the [VODKA repository](https://github.com/skuza-oss/vodka) for those.
+> **Placeholder: no Moonshine build exists yet, so nothing here has been measured.** Rows marked `TBD` are filled in once the first Moonshine build is benchmarked. The upstream project's own published figures were measured by its authors on different hardware and are not Moonshine results, so they are not repeated here; see its repository, linked in the credits, for those.
 
 **Benchmark method (planned):** fixed save and route, 15 s warmup then a 120 s measured run, warm shader cache, on the maintainer's own GPU and CPU (to be recorded here with the driver version). Frame time is reported as median, 1% low (p99) and worst frame, plus stalls over 100 ms per minute and peak VRAM and RAM.
 
@@ -182,9 +182,9 @@ All five shader/hook toggles default to **On** (leaving the title's look and ful
 | --- | --- | --- | --- |
 | Series X | Native resolution, hardware RT on, game's native settings, no upscaling | **40 fps** average | `TBD` |
 
-### Moonshine vs VODKA v0.7.0 (same machine, same route)
+### Moonshine vs the upstream v0.7.0 base (same machine, same route)
 
-| Metric | VODKA v0.7.0 | Moonshine | Change |
+| Metric | Upstream v0.7.0 | Moonshine | Change |
 | --- | ---: | ---: | ---: |
 | Median fps | `TBD` | `TBD` | `TBD` |
 | 1% low (p99) | `TBD` | `TBD` | `TBD` |
@@ -198,7 +198,7 @@ All five shader/hook toggles default to **On** (leaving the title's look and ful
 To pre-translate shaders into the active `LARP_CACHE_DIR\shaders` cache before launching (also integrated into the GUI launcher):
 
 ```powershell
-.\vodka.exe prepare-shaders 'F:\Games\Xbox Series Title' --pipelines
+.\moonshine.exe prepare-shaders 'F:\Games\Xbox Series Title' --pipelines
 ```
 
 Choose **Settings → Advanced → Shader preparation**. **Full** is the launcher default. **Balanced** prepares compute shaders and graphics shaders used in previous draws. **Fast** translates shaders without preparing pipelines. On the command line, use `--prepare-mode full`, `--prepare-mode balanced` or `--prepare-mode fast`. The CLI defaults to Fast. The existing `--pipelines` flag selects Full and cannot be combined with `--prepare-mode`.
@@ -243,7 +243,7 @@ Run checks from the repository root in PowerShell. The launcher check installs t
 .\scripts\tests\build-release.ps1     # Temporary packaging fixtures
 ```
 
-Keep `shader-replace` beside `vodka.exe` when moving a build. If you use a custom Cargo target directory, build with that directory selected to stage the matching shaders. You can also point `LARP_SHADER_REPLACE` to an existing compiled shader folder.
+Keep `shader-replace` beside `moonshine.exe` when moving a build. If you use a custom Cargo target directory, build with that directory selected to stage the matching shaders. You can also point `LARP_SHADER_REPLACE` to an existing compiled shader folder.
 
 Keep Cargo build outputs separate for each checkout. Sharing a target directory between checkouts can reuse stale binaries. Cargo's registry cache can still be shared. Replacement shaders compile with up to four DXC workers. Use `cargo build -j 1` to compile them serially.
 
@@ -253,12 +253,13 @@ To package a clean checkout, run the release script. For a local test build with
 .\scripts\build-release.ps1
 ```
 
-The script builds `vodka.exe` with `-C target-cpu=x86-64-v3` and bundles it with `vodka-launcher.exe` and the replacement shaders. It writes the portable folder, ZIP, installer and checksums under `dist\`. Use `-SkipInstaller` for a portable build. This also removes any previous installer from `dist\`. Use `-TargetDir` for a dedicated Cargo output directory or `-SkipBuild` to repackage an existing compatible release build. Extract the resulting ZIP outside the checkout and follow the quick start.
+The script builds `moonshine.exe` with `-C target-cpu=x86-64-v3` and bundles it with `moonshine-launcher.exe` and the replacement shaders. It writes the portable folder, ZIP, installer and checksums under `dist\`. Use `-SkipInstaller` for a portable build. This also removes any previous installer from `dist\`. Use `-TargetDir` for a dedicated Cargo output directory or `-SkipBuild` to repackage an existing compatible release build. Extract the resulting ZIP outside the checkout and follow the quick start.
 
 ## License and credits
 
-Moonshine is licensed under **GPL-3.0-or-later**, as is the VODKA code it is based on. Third-party source retains its upstream notices. Publish each binary release alongside equivalent access to the complete corresponding source for that exact build at no additional charge, including its build scripts, shader sources, and launcher sources when applicable. See [LICENSE](LICENSE) and [GPLv3 section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6).
+Moonshine is licensed under **GPL-3.0-or-later**, as is the code it is based on. Third-party source retains its upstream notices. Publish each binary release alongside equivalent access to the complete corresponding source for that exact build at no additional charge, including its build scripts, shader sources, and launcher sources when applicable. See [LICENSE](LICENSE) and [GPLv3 section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6).
 
+- **VODKA**, by skuza and contributors (GPL-3.0-or-later), is the direct upstream base of this fork. [skuza-oss/vodka](https://github.com/skuza-oss/vodka).
 - **VIctory**, by Marvisak and contributors, provides the original Xbox Series compatibility layer. [VIctory](https://github.com/Marvisak/VIctory).
 - **XCL**, by ivall and contributors, served as a reference for title behavior. The resulting fixes were written in VIctory's code. [XCL](https://github.com/ivall/xcl).
 - **Darner**, by TrustNo1 and contributors, provided mouse and keyboard bindings, 1:1 mouse look, map and menu hooks, and post-processing shader/hook strips (`depth_of_field`, `vignette`, `aim_vignette`, `dark_edges`, originally by way of VIda and ZiZc3's VI-Patch) ported from `v2026.12.04.01`. Darner also provided the benchmark baseline. [Darner](https://git.gtahub.st/TrustNo1/Darner).

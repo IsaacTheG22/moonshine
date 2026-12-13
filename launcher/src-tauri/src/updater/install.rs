@@ -5,14 +5,14 @@ use super::*;
 pub(super) struct Package {
     entries: Vec<(PathBuf, Vec<u8>)>,
     launcher: Option<Vec<u8>>,
-    vodka: bool,
+    moonshine: bool,
 }
 
 pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Package> {
     let mut archive = ZipArchive::new(archive_file).context("Opening downloaded ZIP archive")?;
     let mut entries: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     let mut launcher_bytes: Option<Vec<u8>> = None;
-    let mut installed_vodka_exe = false;
+    let mut installed_moonshine_exe = false;
 
     let mut paths = std::collections::HashSet::new();
     let mut remaining = MAX_RELEASE_ZIP;
@@ -46,9 +46,9 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
             rel.display()
         );
         remaining -= bytes.len() as u64;
-        if rel == Path::new("vodka.exe")
+        if rel == Path::new("moonshine.exe")
             || rel == Path::new("larp.exe")
-            || rel == Path::new("vodka-launcher.exe")
+            || rel == Path::new("moonshine-launcher.exe")
         {
             ensure!(
                 !bytes.is_empty(),
@@ -56,32 +56,32 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
                 rel.display()
             );
         }
-        if rel == Path::new("vodka-launcher.exe") {
+        if rel == Path::new("moonshine-launcher.exe") {
             launcher_bytes = Some(bytes);
         } else {
-            if rel == Path::new("vodka.exe") {
-                installed_vodka_exe = true;
+            if rel == Path::new("moonshine.exe") {
+                installed_moonshine_exe = true;
             }
             entries.push((rel, bytes));
         }
     }
 
     ensure!(
-        installed_vodka_exe
+        installed_moonshine_exe
             || entries
                 .iter()
                 .any(|(path, _)| path == Path::new("larp.exe")),
         "Downloaded release archive is missing the core executable"
     );
     ensure!(
-        !installed_vodka_exe || launcher_bytes.is_some(),
-        "Downloaded Moonshine release is missing vodka-launcher.exe"
+        !installed_moonshine_exe || launcher_bytes.is_some(),
+        "Downloaded Moonshine release is missing moonshine-launcher.exe"
     );
 
-    // Replace vodka.exe first so if an external game process holds a lock we abort cleanly
+    // Replace moonshine.exe first so if an external game process holds a lock we abort cleanly
     // before touching shader-replace/ or the launcher executable.
-    let core = if installed_vodka_exe {
-        "vodka.exe"
+    let core = if installed_moonshine_exe {
+        "moonshine.exe"
     } else {
         "larp.exe"
     };
@@ -89,7 +89,7 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
 
     if let Some(tag) = rollback {
         ensure!(
-            installed_vodka_exe && !paths.contains("larp.exe"),
+            installed_moonshine_exe && !paths.contains("larp.exe"),
             "This release predates paired Moonshine builds"
         );
         let launcher = launcher_bytes
@@ -100,7 +100,7 @@ pub(super) fn unpack(archive_file: File, rollback: Option<&str>) -> Result<Packa
     Ok(Package {
         entries,
         launcher: launcher_bytes,
-        vodka: installed_vodka_exe,
+        moonshine: installed_moonshine_exe,
     })
 }
 
@@ -165,7 +165,7 @@ impl Change<'_> {
         // overwritten or removed. Only discard bytes this update installed.
         let parent = self.dest.parent().context("Missing update directory")?;
         let holding = tempfile::Builder::new()
-            .prefix(".vodka-undo-")
+            .prefix(".moonshine-undo-")
             .tempdir_in(parent)?;
         let path = holding.path().join("installed");
         move_to_vacant(&self.dest, &path)?;
@@ -250,7 +250,7 @@ fn retain_launcher(original: &Path, backups: &Path) -> Result<PathBuf> {
     } else {
         Some(
             tempfile::Builder::new()
-                .prefix(".vodka-restore-")
+                .prefix(".moonshine-restore-")
                 .tempdir_in(parent)?,
         )
     };
@@ -406,19 +406,19 @@ impl<'a> Journal<'a> {
     }
 }
 
-// Older packages always install vodka.exe. With a custom runner name they
+// Older packages always install moonshine.exe. With a custom runner name they
 // would leave the configured runtime unchanged and downgrade only the launcher.
 // Read the saved path without Config::load, which may migrate and rewrite it.
 pub(super) fn rollback_root(base: &Path, current: &Path, selected: &Path) -> Result<PathBuf> {
     let core = if selected.as_os_str().is_empty() {
-        current.with_file_name("vodka.exe")
+        current.with_file_name("moonshine.exe")
     } else {
         selected.to_owned()
     };
     ensure!(
         core.file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case("vodka.exe")),
-        "Select the Moonshine executable (vodka.exe)"
+            .is_some_and(|n| n.eq_ignore_ascii_case("moonshine.exe")),
+        "Select the Moonshine executable (moonshine.exe)"
     );
     crate::config::validate_path("larpExe", &core)?;
     let file = base.join("launcher-config.json");
@@ -439,7 +439,7 @@ pub(super) fn rollback_root(base: &Path, current: &Path, selected: &Path) -> Res
     // With no saved path only the adjacent runner is implied. In particular,
     // losing a previously verified external selection must cancel the install.
     let expected = if saved.as_os_str().is_empty() {
-        current.with_file_name("vodka.exe")
+        current.with_file_name("moonshine.exe")
     } else {
         saved
     };
@@ -458,7 +458,7 @@ pub(super) fn apply(
 ) -> Result<(Option<Vec<u8>>, bool)> {
     let mut journal = Journal {
         backups: tempfile::Builder::new()
-            .prefix(".vodka-restore-")
+            .prefix(".moonshine-restore-")
             .tempdir_in(root)?,
         changed: Vec::new(),
         created: Vec::new(),
@@ -472,7 +472,7 @@ pub(super) fn apply(
             let dest = root.join(rel);
             staged.push((stage(&dest, bytes)?, dest, bytes));
         }
-        let canonical = root.join("vodka-launcher.exe");
+        let canonical = root.join("moonshine-launcher.exe");
         let mut launchers = Vec::new();
         let mut target = current;
         if let (Some(current), Some(bytes)) = (current, &package.launcher) {
@@ -500,7 +500,7 @@ pub(super) fn apply(
     if let Err(error) = result {
         return Err(journal.restore(error));
     }
-    Ok((package.launcher, package.vodka))
+    Ok((package.launcher, package.moonshine))
 }
 
 #[cfg(test)]
@@ -510,7 +510,7 @@ mod tests {
     fn package() -> Package {
         Package {
             entries: vec![
-                ("vodka.exe".into(), b"new core".to_vec()),
+                ("moonshine.exe".into(), b"new core".to_vec()),
                 ("scripts/get-runtimes.ps1".into(), b"new script".to_vec()),
                 (
                     "shader-replace/0123456789abcdef.pixel.dxil".into(),
@@ -518,7 +518,7 @@ mod tests {
                 ),
             ],
             launcher: Some(b"new launcher".to_vec()),
-            vodka: true,
+            moonshine: true,
         }
     }
 
@@ -526,9 +526,9 @@ mod tests {
     fn rollback_targets_the_configured_core_without_migrating_settings() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path();
-        let current = base.join("vodka-launcher.exe");
-        let sibling = base.join("vodka.exe");
-        let chosen = base.join("separate/vodka.exe");
+        let current = base.join("moonshine-launcher.exe");
+        let sibling = base.join("moonshine.exe");
+        let chosen = base.join("separate/moonshine.exe");
         let other = base.join("game.exe");
         fs::create_dir(base.join("separate")).unwrap();
         for path in [&sibling, &chosen, &other] {
@@ -536,7 +536,7 @@ mod tests {
         }
         assert_eq!(rollback_root(base, &current, Path::new("")).unwrap(), base);
         assert!(rollback_root(base, &current, &other).is_err());
-        assert!(rollback_root(base, &current, Path::new("vodka.exe")).is_err());
+        assert!(rollback_root(base, &current, Path::new("moonshine.exe")).is_err());
         let file = base.join("launcher-config.json");
         let mut before = b"\xef\xbb\xbf".to_vec();
         serde_json::to_writer(
@@ -594,8 +594,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let current = root.join("portable.exe");
-        let canonical = root.join("vodka-launcher.exe");
-        let core = root.join("vodka.exe");
+        let canonical = root.join("moonshine-launcher.exe");
+        let core = root.join("moonshine.exe");
         let shaders = root.join("shader-replace");
         fs::write(&current, b"portable").unwrap();
         fs::write(&canonical, b"installed").unwrap();
@@ -609,14 +609,14 @@ mod tests {
         assert!(error.to_string().contains("Not a directory"));
         assert_eq!(fs::read(&shaders).unwrap(), b"obstruction");
         fs::remove_file(&shaders).unwrap();
-        assert!(attempt().unwrap_err().to_string().contains("vodka.exe"));
+        assert!(attempt().unwrap_err().to_string().contains("moonshine.exe"));
         assert_eq!(fs::read(&core).unwrap(), b"original");
         drop(locked);
 
         let locked = deny_rename(&canonical);
         for _ in 0..2 {
             let err = attempt().unwrap_err();
-            assert!(err.to_string().contains("vodka-launcher.exe"));
+            assert!(err.to_string().contains("moonshine-launcher.exe"));
             assert_eq!(fs::read(&core).unwrap(), b"original");
             assert_eq!(fs::read(&canonical).unwrap(), b"installed");
             assert_eq!(fs::read(&current).unwrap(), b"portable");
@@ -636,7 +636,7 @@ mod tests {
     #[test]
     fn missing_staged_file_after_backup_restores_the_original() {
         let dir = tempfile::tempdir().unwrap();
-        let dest = dir.path().join("vodka.exe");
+        let dest = dir.path().join("moonshine.exe");
         fs::write(&dest, b"original").unwrap();
         let mut journal = Journal {
             backups: tempfile::tempdir_in(dir.path()).unwrap(),
@@ -674,7 +674,7 @@ mod tests {
     fn failed_launch_preserves_files_replaced_by_another_process() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let current = root.join("vodka-launcher.exe");
+        let current = root.join("moonshine-launcher.exe");
         let script = root.join("scripts/get-runtimes.ps1");
         let shader = root.join("shader-replace/0123456789abcdef.pixel.dxil");
         fs::write(&current, b"original launcher").unwrap();
@@ -697,7 +697,7 @@ mod tests {
                 entry
                     .file_name()
                     .to_string_lossy()
-                    .starts_with(".vodka-restore-")
+                    .starts_with(".moonshine-restore-")
             })
             .unwrap();
         assert!(
@@ -717,10 +717,10 @@ mod tests {
     fn rollback_accepts_an_already_removed_new_file() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let current = root.join("vodka-launcher.exe");
+        let current = root.join("moonshine-launcher.exe");
         fs::write(&current, b"old").unwrap();
         let err = apply(package(), root, Some(&current), |_| {
-            fs::remove_file(root.join("vodka.exe"))?;
+            fs::remove_file(root.join("moonshine.exe"))?;
             bail!("launch failed")
         })
         .unwrap_err();
@@ -742,10 +742,10 @@ mod tests {
     fn check_blocked_restore(separate: bool, lock_original: bool) {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let core = root.join("vodka.exe");
+        let core = root.join("moonshine.exe");
         let portable = tempfile::tempdir().unwrap();
         let launcher_dir = if separate { portable.path() } else { root };
-        let current = launcher_dir.join("vodka-launcher.exe");
+        let current = launcher_dir.join("moonshine-launcher.exe");
         let previous = b"MZ...Moonshine-BUILD-ID:123456789abc-20261212000000;launcher-config.json";
         fs::write(&current, previous).unwrap();
         fs::write(&core, b"original").unwrap();
@@ -791,9 +791,9 @@ mod tests {
             let current = root.join("renamed.exe");
             let old = append_suffix(&current, ".old");
             let original = [
-                "vodka.exe",
+                "moonshine.exe",
                 "renamed.exe",
-                "vodka-launcher.exe",
+                "moonshine-launcher.exe",
                 "shader-replace/adc5c689b0552cc2.mesh.dxil",
                 "mods/sample.dll",
                 "cache/file",
@@ -837,7 +837,7 @@ mod tests {
     fn successful_install_preserves_unrelated_shader_and_user_state() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let current = root.join("vodka-launcher.exe");
+        let current = root.join("moonshine-launcher.exe");
         fs::write(&current, b"old launcher").unwrap();
         let custom = [
             "shader-replace/1111222233334444.pixel.dxil",
@@ -869,12 +869,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Pass an official release ZIP and its tag via VODKA_TEST_RELEASE_ZIP and VODKA_TEST_RELEASE_TAG"]
+    #[ignore = "Pass an official release ZIP and its tag via MOONSHINE_TEST_RELEASE_ZIP and MOONSHINE_TEST_RELEASE_TAG"]
     fn verify_downloaded_history_fixture() {
-        let file = File::open(std::env::var_os("VODKA_TEST_RELEASE_ZIP").unwrap()).unwrap();
-        let tag = std::env::var("VODKA_TEST_RELEASE_TAG").unwrap();
+        let file = File::open(std::env::var_os("MOONSHINE_TEST_RELEASE_ZIP").unwrap()).unwrap();
+        let tag = std::env::var("MOONSHINE_TEST_RELEASE_TAG").unwrap();
         let package = unpack(file, Some(&tag)).unwrap();
-        assert!(package.vodka && package.launcher.is_some());
+        assert!(package.moonshine && package.launcher.is_some());
         assert!(
             package
                 .entries
@@ -886,8 +886,8 @@ mod tests {
         // Keep the fixture hermetic: validate the launch target, never run it.
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let current = root.join("vodka-launcher.exe");
-        let core = root.join("vodka.exe");
+        let current = root.join("moonshine-launcher.exe");
+        let core = root.join("moonshine.exe");
         fs::write(&current, b"previous launcher").unwrap();
         fs::write(&core, b"previous runtime").unwrap();
         let config = root.join("launcher-config.json");

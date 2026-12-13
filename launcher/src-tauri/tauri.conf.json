@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VODKA",
+  "productName": "Moonshine",
   "version": "0.7.0",
-  "identifier": "app.skuza.vodka",
+  "identifier": "app.moonshine.layer",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://127.0.0.1:1420",
