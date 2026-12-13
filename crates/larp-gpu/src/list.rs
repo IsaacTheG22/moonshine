@@ -2482,20 +2482,20 @@ extern "system" fn execute_indirect(
     let Some((stride, args)) = crate::signature::layout(signature) else {
         return;
     };
-    let address = crate::resource::buffer_bytes(arguments).map(|(p, _)| p as u64 + offset);
+    let address = crate::resource::buffer_bytes(arguments).map(|(p, size)| (p as u64 + offset, size));
     let counter = crate::resource::buffer_bytes(count).map(|(p, _)| p as u64 + count_offset);
     // Signature descriptors are not live GPU counts (#1462). Only format
     // their types on failure, as trailing union words can be unused.
     let signature_types = || args.iter().map(|arg| arg[0]).collect::<smallvec::SmallVec<[u32; 4]>>();
     let mut ran = false;
-    if let ([[kind, ..]], Some(address)) = (args, address)
+    if let ([[kind, ..]], Some((address, size))) = (args, address)
         && (count.is_null() || counter.is_some())
     {
         const DISPATCH: u32 = 2;
         const DISPATCH_SINGLE: u32 = 105;
         let kind = if *kind == DISPATCH_SINGLE { DISPATCH } else { *kind };
         with_state(this, |list, s| {
-            ran = s.execute_indirect(list, (kind, stride, max), address, counter);
+            ran = s.execute_indirect(list, (kind, stride, max), address, (offset, size), counter);
             if kind != DISPATCH {
                 s.queried(list, ran);
             }
@@ -2531,7 +2531,7 @@ extern "system" fn execute_indirect(
             stride,
             signature_types = ?signature_types(),
             max,
-            address = ?address.map(|a| format!("{a:#x}")),
+            address = ?address.map(|(a, _)| format!("{a:#x}")),
             counted = !count.is_null(),
             "indirect execution: dropped (said once per signature)"
         );
