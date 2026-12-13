@@ -296,7 +296,7 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
     };
     let history = start.elapsed();
     let mut blocked = Duration::ZERO;
-    let ((total, hashing), discovery) = std::thread::scope(|scope| -> Result<_> {
+    let preparation = std::thread::scope(|scope| -> Result<_> {
         let _producer = Close(&queue);
         super::spawn_workers(scope, threads, || {
             let _worker = Close(&queue);
@@ -317,7 +317,8 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
                 {
                     let before = Instant::now();
                     made = Some(checks.run(pipeline_key(shader), || {
-                        check_pipeline(device, shader, &mut stubs).is_ok()
+                        larp_gpu::pipeline::prepare_compute_pipeline(&device.0, &bytes, shader)
+                            .unwrap_or_else(|| check_pipeline(device, shader, &mut stubs).is_ok())
                     }));
                     pipeline_time = before.elapsed();
                 }
@@ -361,7 +362,11 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
         s.total = Some(counts.0);
         s.report();
         Ok((counts, start.elapsed().saturating_sub(blocked + history)))
-    })?;
+    });
+    if pipelines {
+        larp_gpu::pipeline::finish_pipeline_preparation();
+    }
+    let ((total, hashing), discovery) = preparation?;
 
     if total == 0 {
         println!("prepared     0/0 shaders (no shader containers found)");
