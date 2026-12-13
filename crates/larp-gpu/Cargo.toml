@@ -30,6 +30,7 @@ windows = { workspace = true, features = [
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
+ab_glyph = "0.2.33"
 
 # D3D12 Memory Allocator (`d3d12ma/`, `build.rs`).
 [build-dependencies]

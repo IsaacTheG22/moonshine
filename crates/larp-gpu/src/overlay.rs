@@ -16,7 +16,9 @@
 //! uploaded by its own worker, so a present only records the copy.
 
 mod font;
+mod modern;
 pub mod perf;
+mod ttf;
 
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -60,6 +62,9 @@ pub enum Band {
     /// size (each of its characters takes two columns); the other spans
     /// stand on its baseline.
     Head,
+    /// A line of key hints: runs of text split by three spaces, each
+    /// starting with its key (drawn as a key cap in the menu's own look).
+    Hints,
     /// A thin bar across the row, `thick` pixels high before scaling, a
     /// pixel below the row's top: a dim track, the parts laid on it from
     /// the left (each's length in 65,535ths of the track, and its colour),
@@ -194,11 +199,14 @@ pub(crate) fn shown() -> bool {
 /// pixel of space on either side and below it.
 const CELL_W: u32 = 12;
 const GLYPH_H: u32 = 18;
-/// Rows' heights before scaling, and the panel's margin.
-const ROW_H: u32 = 26;
+/// The corner panels' title row height, and the menu's look below.
 const TITLE_H: u32 = 34;
 const RULE_H: u32 = 12;
-const MARGIN: u32 = 20;
+/// The menu's look: a little taller rows and a taller header.
+const MENU_MARGIN: u32 = 20;
+const MENU_ROW_H: u32 = 30;
+const MENU_TITLE_H: u32 = 64;
+const MENU_RULE_H: u32 = 14;
 
 /// How a panel is drawn: the scale of its pixels, and its spacing before
 /// scaling.
@@ -212,17 +220,22 @@ struct Look {
     row: u32,
     /// A line around the panel.
     border: bool,
+    /// Drawn in the menu's own look (`modern`) rather than on the text grid.
+    modern: bool,
+    /// The heights of title and rule rows.
+    title: u32,
+    rule: u32,
 }
 
 impl Look {
     /// The settings menu's, at a whole scale.
     fn menu(scale: u32) -> Look {
-        Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true }
+        Look { scale: scale as f32, margin: MENU_MARGIN, row: MENU_ROW_H, border: true, modern: true, title: MENU_TITLE_H, rule: MENU_RULE_H }
     }
 
     /// The corner and top banner panels: closer set, with a crisp launcher card border.
     fn corner(scale: f32) -> Look {
-        Look { scale, margin: 12, row: 22, border: true }
+        Look { scale, margin: 12, row: 22, border: true, modern: false, title: TITLE_H, rule: RULE_H }
     }
 
     /// A length before scaling, in the picture's pixels.
@@ -233,8 +246,8 @@ impl Look {
 
 /// Theme palette for all in-game overlays (F9 performance HUD, F10 settings
 /// menu, and pipeline compilation banner). Mirrors the VODKA launcher's CSS
-/// design tokens (`launcher/src/theme.css`), defaulting to **Ember** (dark
-/// volcanic charcoal & orange) and overridable via `LARP_OVERLAY_THEME`.
+/// design tokens (`launcher/src/theme.css`), defaulting to **Moonshine** (deep
+/// blue-black with a periwinkle accent; Ember is the old charcoal & orange) and overridable via `LARP_OVERLAY_THEME`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct OverlayPalette {
     bg: [u8; 3],
@@ -268,6 +281,23 @@ fn parse_hex_rgb(value: &str) -> Option<[u8; 3]> {
 }
 
 impl OverlayPalette {
+    /// Moonshine's own: deep blue-black with a moonlit periwinkle accent.
+    const MOONSHINE: Self = Self {
+        bg: [0x0a, 0x0d, 0x14],
+        bg_elevated: [0x12, 0x16, 0x20],
+        surface: [0x18, 0x1d, 0x2a],
+        surface_hover: [0x22, 0x29, 0x3a],
+        border: [0x25, 0x2c, 0x3c],
+        border_strong: [0x3a, 0x44, 0x5c],
+        fg: [0xf0, 0xf3, 0xf9],
+        fg_muted: [0x9d, 0xa6, 0xba],
+        fg_subtle: [0x68, 0x72, 0x88],
+        accent: [0x8a, 0xb4, 0xff],
+        ok: [0x5f, 0xd8, 0xa4],
+        warn: [0xf2, 0xba, 0x5c],
+        danger: [0xf2, 0x7a, 0x7a],
+    };
+
     const EMBER: Self = Self {
         bg: [0x0c, 0x0b, 0x0a],
         bg_elevated: [0x14, 0x12, 0x10],
@@ -366,6 +396,7 @@ impl OverlayPalette {
 
     fn from_preset(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
+            "moonshine" => Some(Self::MOONSHINE),
             "ember" => Some(Self::EMBER),
             "obsidian" => Some(Self::OBSIDIAN),
             "paper" => Some(Self::PAPER),
@@ -377,7 +408,7 @@ impl OverlayPalette {
     }
 
     fn parse(spec: &str) -> Self {
-        let mut p = Self::EMBER;
+        let mut p = Self::MOONSHINE;
         for part in spec.split(';').map(str::trim).filter(|s| !s.is_empty()) {
             if let Some((key, val)) = part.split_once('=') {
                 if key.eq_ignore_ascii_case("preset") {
@@ -426,7 +457,7 @@ fn palette() -> &'static OverlayPalette {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(|s| OverlayPalette::parse(&s))
-            .unwrap_or(OverlayPalette::EMBER)
+            .unwrap_or(OverlayPalette::MOONSHINE)
     })
 }
 
@@ -466,11 +497,11 @@ fn tone(t: Tone) -> [u8; 3] {
 
 fn row_height(band: &Band, look: &Look) -> u32 {
     match band {
-        Band::Title => TITLE_H,
-        Band::Rule => RULE_H,
+        Band::Title => look.title,
+        Band::Rule => look.rule,
         Band::Bars(_) | Band::Head => 2 * look.row,
         Band::Meter { thick, .. } => u32::from(*thick) + 3,
-        Band::Plain | Band::Selected | Band::Slider { .. } => look.row,
+        Band::Plain | Band::Hints | Band::Selected | Band::Slider { .. } => look.row,
     }
 }
 
@@ -543,6 +574,9 @@ pub(crate) struct Picture {
 /// text keeps its shape at a scale that is not whole; at a whole scale
 /// every pixel is covered wholly or not at all.
 fn raster(panel: &Panel, look: Look) -> Picture {
+    if look.modern {
+        return modern::raster(panel, look);
+    }
     let p = palette();
     let (w, h) = size(panel, &look);
     let px = |v: u32| look.px(v);
@@ -621,7 +655,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 y += rh;
                 continue;
             }
-            Band::Plain | Band::Head | Band::Slider { selected: false, .. } => {}
+            Band::Plain | Band::Hints | Band::Head | Band::Slider { selected: false, .. } => {}
         }
         if let Band::Slider { start, end, mark, .. } = row.band {
             let edge = |col| px(look.margin + u32::from(col) * CELL_W);
@@ -1133,8 +1167,9 @@ mod theme_tests {
             let output = (width, height);
             let s = scale(&panel, width, height);
             let image = raster(&panel, Look::menu(s));
-            let x = (MARGIN + 57 * CELL_W) * s;
-            let y = (1 + TITLE_H + RULE_H + ROW_H / 2) * s;
+            let look = Look::menu(s);
+            let x = (look.margin + 57 * CELL_W) * s;
+            let y = (1 + look.title + look.rule + look.row / 2) * s;
             assert_eq!(image.pixels[(y * image.width + x) as usize], palette().fg);
             let u = ((width - image.width) / 2 + x) as f32 / width as f32;
             let v = ((height - image.height) / 2 + y) as f32 / height as f32;
@@ -1151,7 +1186,8 @@ mod theme_tests {
         assert_eq!(OverlayPalette::parse("ember"), OverlayPalette::EMBER);
         assert_eq!(OverlayPalette::parse("paper"), OverlayPalette::PAPER);
         assert_eq!(OverlayPalette::parse("ink"), OverlayPalette::INK);
-        assert_eq!(OverlayPalette::parse("unknown"), OverlayPalette::EMBER);
+        assert_eq!(OverlayPalette::parse("unknown"), OverlayPalette::MOONSHINE);
+        assert_eq!(OverlayPalette::parse("moonshine"), OverlayPalette::MOONSHINE);
 
         let custom = OverlayPalette::parse("obsidian;accent=#ff5500;bg=#101010;ok=#00ff88");
         assert_eq!(custom.bg, [0x10, 0x10, 0x10]);

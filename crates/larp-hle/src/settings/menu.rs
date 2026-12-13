@@ -864,7 +864,7 @@ fn show_presets(s: &mut State) {
         rows.push(row(Band::Plain, vec![span(1, note, Tone::Later)]));
     }
     rows.push(rule());
-    rows.push(row(Band::Plain, vec![span(1, "Up/Down move   Left/Right tab   A/Enter apply   B/Esc close", Tone::Dim)]));
+    rows.push(row(Band::Hints, vec![span(1, "Up/Down move   Left/Right tab   A/Enter apply   B/Esc close", Tone::Dim)]));
     overlay::show(Panel { columns: COLUMNS, rows });
 }
 
@@ -897,20 +897,12 @@ fn act_on_presets(s: &mut State, act: u32) {
 }
 
 fn title_bar(page: usize) -> Row {
-    let mut title = vec![
-        span(1, "MOONSHINE", Tone::Heading),
-    ];
+    let mut title = vec![span(1, "Moonshine", Tone::Heading)];
     let mut column = 12;
     for (i, name) in PAGE_NAMES.iter().enumerate() {
         let tone = if i == page { Tone::Value } else { Tone::Dim };
-        let text = if i == page {
-            format!("[{name}]")
-        } else {
-            format!(" {name} ")
-        };
-        let width = text.len() as u16 + 1;
-        title.push(span(column, text, tone));
-        column += width;
+        title.push(span(column, *name, tone));
+        column += name.len() as u16 + 2;
     }
     row(Band::Title, title)
 }
@@ -1082,7 +1074,7 @@ fn show_controls(s: &State) {
     } else {
         "Up/Down move  Left/Right tab  Enter edit/rebind  Esc close  F10 hide"
     };
-    rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
+    rows.push(row(Band::Hints, vec![span(1, hints, Tone::Dim)]));
     overlay::show(Panel { columns: COLUMNS, rows });
 }
 
@@ -1228,7 +1220,7 @@ fn show(s: &mut State) {
     } else {
         "Up/Down move   Left/Right page   A/Enter change   B/Esc close   F10 hide"
     };
-    rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
+    rows.push(row(Band::Hints, vec![span(1, hints, Tone::Dim)]));
     overlay::show(Panel {
         columns: COLUMNS,
         rows,
