@@ -43,9 +43,46 @@ first; `avg_fps` last. A change is real only if both runs agree.
   `stall trace:` lines in the log, send them with the build id.
 - `LARP_UPLOADED_SLAB_REUSE=0`: turn off the freed-range reuse of #1441.
 - `LARP_FOG_TILE_BOUNDS=0`: turn off #1225's fog tile bound guard.
+- `LARP_AUTO_SAFE=0`: turn off the automatic safe start. By default, after a
+  run in which the host device was removed (TDR), the next launch writes
+  `auto safe start:` lines to the log, holds DLSS frame generation off for
+  that one run and marks `rt_local_shadows` and `mirror_quality` for the
+  settings layer to show at their lowest level (`larp_gpu::autosafe::demoted`;
+  the settings code does not call it yet, so only the frame generation hold
+  is live). The marker is `device-removed.flag` in the pipeline cache folder.
+  Test: create that file by hand, start the game, check the log line, check
+  that the second start after it is normal.
+- `LARP_LOG_HITCH_DETAIL=1`: adds a submission-detail line to each hitch
+  report (#1530).
 - Carried by ported PRs (see each commit): `LARP_FMA_SPLIT=0`,
   `LARP_HEAP_NONUNIFORM`, `LARP_PRELOAD_MESH_PAIRS`, `LARP_RECORD_PRIORITY`,
   `LARP_SMT_OFF_TUNING`, `LARP_ALIAS_ISOLATE_R11`.
+
+## Added in round 2
+
+| Change | How to test | Pass looks like |
+| --- | --- | --- |
+| #1530 relay scan stops at first incomplete submission, write-watch ask batching | bench the route; `LARP_LOG_HITCH_DETAIL=1` for one run | lower `p99_ms`; hitch detail shows `prep_ms` split |
+| #1535 batched mip readbacks | stream through a new area; look at texture pop-in | same textures, fewer long frames |
+| #1768 workers recover when RAM returns at startup, #1780 compute PSO cache | cold start with a cold cache, then a warm start | shorter shader-preparation time on the second start |
+| #1542 texture barrier list reuse | bench | no change in visuals |
+
+CPU stall audit (round 2): the present and submit paths were read for locks
+held across D3D12 calls, sleeps, per-frame syscalls and fence over-waiting.
+The per-frame queries (DXGI memory, `VirtualQuery`, process memory) are cached
+per frame or per second already and the waits are on events with timeouts;
+nothing was found that the code justifies changing without a trace. Use
+`LARP_STALL_TRACE=50` to get that trace.
+
+## Not ported, and why
+
+- #1197: the same two shaders are already paired lanes through #1208.
+- #1561: the same min/max shadow rounding problem as #1246, which is in.
+- #1562: conflicts in intent with #1285 (both rewrite the water resolve; 5 of
+  #1285's tests fail with both).
+- #1675, #1580, #1540, #1008, #971: compaction and streaming headroom for 8 GB
+  cards; no evidence they help a 16 GB card and they change the compaction
+  trigger on every card.
 
 ## Known unfixed
 

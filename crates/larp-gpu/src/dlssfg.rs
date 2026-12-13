@@ -416,6 +416,7 @@ pub fn set_camera_source(source: fn() -> Option<Camera>) {
 /// each generator's answer, and what frame generation starts with.
 pub fn prepare() -> Vec<String> {
     crate::fgguard::start();
+    crate::autosafe::start();
     let mut lines = Vec::new();
     for generator in Generator::BOTH {
         let found = OFFERED[generator.index()]

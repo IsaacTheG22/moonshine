@@ -1831,6 +1831,7 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
             removed = true;
             text.push_str(&format!("; device removed: {e}"));
             crate::fgguard::removed();
+            crate::autosafe::removed();
             log_removal_context();
         }
         match host.log_messages() {

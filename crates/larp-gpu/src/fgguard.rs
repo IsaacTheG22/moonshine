@@ -29,7 +29,7 @@ fn on(value: Option<&str>) -> bool {
 
 fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| on(std::env::var(SWITCH).ok().as_deref()))
+    *ON.get_or_init(|| on(std::env::var(SWITCH).ok().as_deref()) || crate::autosafe::enabled())
 }
 
 /// Leaves the marker in `dir`.
