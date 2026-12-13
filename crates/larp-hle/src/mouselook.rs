@@ -49,6 +49,11 @@ const HUD_QUICK_SELECT: u32 = 0x2c79_0e9c;
 const HUD_PAUSE_MENU: u32 = 0x01c4_6ad2;
 const HUD_SHOP_MENU: u32 = 0x4ce0_2008;
 
+/// The range `VehicleSensitivity` and `ZoomSensitivity` are kept within.
+pub(crate) const CONTEXT_SCALE: std::ops::Range<f32> = 0.1..5.0;
+/// The camera's own zoom scale below which the look counts as zoomed in.
+const ZOOMED_BELOW: f32 = 0.9;
+
 /// Radians per mouse count at a zoom scale of 1 (Darner's default).
 const DEFAULT_SENS: f32 = 0.0015;
 /// Discard an inactive burst of mouse motion after 100 ms. This is an
@@ -145,6 +150,9 @@ static BASE: AtomicUsize = AtomicUsize::new(0);
 static AFTER: AtomicUsize = AtomicUsize::new(0);
 static SENS_BITS: AtomicU32 = AtomicU32::new(0);
 static INVERT_Y: AtomicBool = AtomicBool::new(false);
+/// `VehicleSensitivity` and `ZoomSensitivity` multipliers (f32 bits, 1.0 = off).
+static VEHICLE_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000);
+static ZOOM_SCALE_BITS: AtomicU32 = AtomicU32::new(0x3f80_0000);
 static CAPTURED: AtomicBool = AtomicBool::new(false);
 static RIGHT_STICK_OVERRIDE: AtomicBool = AtomicBool::new(false);
 static STICK_ROUTED: AtomicBool = AtomicBool::new(false);
@@ -204,6 +212,7 @@ pub fn install_for(blake3_hex: &str, base: usize) {
     }
     // SAFETY: the image of [`BUILD`] at `base`, before the title runs.
     unsafe { install(base, aim.sensitivity, aim.invert_y, aim.menus) };
+    set_context_scales(aim.vehicle_scale, aim.zoom_scale);
 }
 
 /// Installs the look hook: `base` the title's image, of [`BUILD`];
@@ -311,6 +320,7 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
     };
     let (sx, sy) = (zoom(0x30), zoom(0x34));
     let inv_y = INVERT_Y.load(Ordering::Relaxed);
+    let sens = sens * context_scale(sx.min(sy), in_vehicle());
     let scale = [sens * sx, if inv_y { sens * sy } else { -sens * sy }];
     let (dx, dy) = take_delta(block as usize, now_ms, scale);
     if dx == 0 && dy == 0 {
@@ -475,6 +485,41 @@ pub(crate) fn set_sensitivity(rad: f32) -> f32 {
     let clamped = if rad.is_finite() { rad } else { DEFAULT_SENS }.clamp(0.00005, 0.05);
     SENS_BITS.store(clamped.to_bits(), Ordering::Relaxed);
     clamped
+}
+
+/// Sets the live per-context multipliers (`VehicleSensitivity`, `ZoomSensitivity`).
+pub(crate) fn set_context_scales(vehicle: f32, zoom: f32) {
+    let keep = |s: f32| if s.is_finite() && s > 0.0 { s.clamp(CONTEXT_SCALE.start, CONTEXT_SCALE.end) } else { 1.0 };
+    VEHICLE_SCALE_BITS.store(keep(vehicle).to_bits(), Ordering::Relaxed);
+    ZOOM_SCALE_BITS.store(keep(zoom).to_bits(), Ordering::Relaxed);
+}
+
+/// The multiplier on the look for the camera's zoom scale `zoom` (below
+/// [`ZOOMED_BELOW`] counts as zoomed in) and whether the player is in a vehicle.
+fn context_scale_for(zoom: f32, in_vehicle: bool, vehicle: f32, zoomed: f32) -> f32 {
+    let mut scale = 1.0;
+    if in_vehicle {
+        scale *= vehicle;
+    }
+    if zoom < ZOOMED_BELOW {
+        scale *= zoomed;
+    }
+    scale
+}
+
+fn context_scale(zoom: f32, in_vehicle: bool) -> f32 {
+    context_scale_for(
+        zoom,
+        in_vehicle,
+        f32::from_bits(VEHICLE_SCALE_BITS.load(Ordering::Relaxed)),
+        f32::from_bits(ZOOM_SCALE_BITS.load(Ordering::Relaxed)),
+    )
+}
+
+/// Only reads the seat when a vehicle multiplier is set.
+fn in_vehicle() -> bool {
+    f32::from_bits(VEHICLE_SCALE_BITS.load(Ordering::Relaxed)) != 1.0
+        && crate::vehicle::seat() != crate::vehicle::Seat::None
 }
 
 /// Updates live vertical look inversion (`InvertY`).
@@ -1814,6 +1859,19 @@ unsafe fn install_menus(base: usize) {
 #[cfg(test)]
 mod tests {
     use super::{AtomicPair, MouseOwner, mouse_owner, rect_inside, registered_raw_devices, share_latched, window_class};
+
+    #[test]
+    fn context_multipliers_apply_only_in_their_context() {
+        use super::context_scale_for as scale;
+        assert_eq!(scale(1.0, false, 2.0, 0.5), 1.0);
+        assert_eq!(scale(1.0, true, 2.0, 0.5), 2.0);
+        assert_eq!(scale(0.3, false, 2.0, 0.5), 0.5);
+        assert_eq!(scale(0.3, true, 2.0, 0.5), 1.0);
+        super::set_context_scales(f32::NAN, 100.0);
+        assert_eq!(f32::from_bits(super::VEHICLE_SCALE_BITS.load(std::sync::atomic::Ordering::Relaxed)), 1.0);
+        assert_eq!(f32::from_bits(super::ZOOM_SCALE_BITS.load(std::sync::atomic::Ordering::Relaxed)), 5.0);
+        super::set_context_scales(1.0, 1.0);
+    }
 
     #[test]
     fn slow_camera_ticks_still_receive_recent_motion() {

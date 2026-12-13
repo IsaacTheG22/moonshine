@@ -187,6 +187,9 @@ fn key_label(virtual_key: u8) -> Option<&'static str> {
         0x04 => "MMB",
         0x05 => "M4",
         0x06 => "M5",
+        // The mouse wheel's two directions, as the bindings name them.
+        0x0E => "Whl\u{2191}",
+        0x0F => "Whl\u{2193}",
         VK_BACK => "\u{232B}",
         VK_TAB => "Tab",
         VK_RETURN => "\u{21B5}",
@@ -221,6 +224,17 @@ fn key_label(virtual_key: u8) -> Option<&'static str> {
         0x79 => "F10",
         0x7A => "F11",
         0x7B => "F12",
+        0xBA => ";",
+        0xBB => "=",
+        0xBC => ",",
+        0xBD => "-",
+        0xBE => ".",
+        0xBF => "/",
+        0xC0 => "`",
+        0xDB => "[",
+        0xDC => "\\",
+        0xDD => "]",
+        0xDE => "'",
         b'0'..=b'9' => {
             let at = usize::from(virtual_key - b'0');
             DIGITS.get(at..=at)?
@@ -1613,10 +1627,21 @@ mod tests {
     }
 
     #[test]
+    fn punctuation_and_the_wheel_have_labels_so_their_prompts_follow_the_binding() {
+        use super::labels_for;
+        for (vk, label) in [(0xBA, ";"), (0xBC, ","), (0xDB, "["), (0xDC, "\\"), (0xDE, "'"), (0x0E, "Whl\u{2191}"), (0x0F, "Whl\u{2193}")] {
+            assert_eq!(key_label(vk), Some(label), "{vk:#x}");
+        }
+        let bound = vec![(PadControl::LeftShoulder, vec![0x0E]), (PadControl::B, vec![0xDB, b'R'])];
+        assert_eq!(labels_for(Some(&bound), &[PadControl::LeftShoulder]), Some(vec!["Whl\u{2191}"]));
+        assert_eq!(labels_for(Some(&bound), &[PadControl::B]), Some(vec!["["]));
+    }
+
+    #[test]
     fn bound_keys_name_each_control_by_its_first_key_with_a_label() {
         use super::labels_for;
         let bound = vec![
-            (PadControl::A, vec![0x0E, 0x10, 0x0D]),
+            (PadControl::A, vec![0xFF, 0x10, 0x0D]),
             (PadControl::RightTrigger, vec![0x01]),
             (PadControl::X, vec![0x20]),
             (PadControl::Y, vec![b'5']),
