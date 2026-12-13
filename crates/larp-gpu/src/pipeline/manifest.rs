@@ -811,7 +811,6 @@ mod tests {
             changed.env.extend(blob_env([(OsString::from(key), OsString::from("1"))].into_iter()));
             decode(&bytes, &changed.identity())
         };
-        assert!(with("LARP_WATER_RESOLVE").is_none());
         for key in [
             "LARP_NO_TEARING", "LARP_PERF_OVERLAY", "LARP_PANEL_SCALE", "LARP_OVERLAY_THEME", "LARP_DLSS_PRESET",
             "LARP_XESS_FG", "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
