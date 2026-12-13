@@ -47,6 +47,9 @@ const ABOUT_ROWS: usize = 2;
 const EFFECT_ROWS: usize = 2;
 
 const PAGES: [Page; 2] = [Page::Picture, Page::Untested];
+/// The tab names, in page order. The second page holds the title's
+/// remaining options, whose effect on this host is still being verified.
+const PAGE_NAMES: [&str; PAGE_COUNT] = ["Picture", "Advanced", "Controls"];
 const CONTROLS_PAGE: usize = 2;
 const PAGE_COUNT: usize = 3;
 
@@ -680,9 +683,12 @@ fn when_text(when: When) -> (&'static str, Tone) {
 }
 
 fn title_bar(page: usize) -> Row {
-    let mut title = vec![span(1, "Settings", Tone::Heading)];
+    let mut title = vec![
+        span(1, "MOONSHINE", Tone::Heading),
+        span(11, "Settings", Tone::Dim),
+    ];
     let mut column = 42;
-    for (i, name) in ["Picture", "Untested", "Controls"].iter().enumerate() {
+    for (i, name) in PAGE_NAMES.iter().enumerate() {
         let tone = if i == page { Tone::Value } else { Tone::Dim };
         let text = if i == page {
             format!("[{name}]")
@@ -881,8 +887,8 @@ fn show(s: &mut State) {
     let mut rows = Vec::new();
     rows.push(title_bar(page));
     let about_page = match PAGES[page] {
-        Page::Picture => "Read in the title's code.",
-        Page::Untested => "Read by the title; their effect on this host is not known.",
+        Page::Picture => "Core picture, upscaling and performance options.",
+        Page::Untested => "Advanced options; some still being verified here.",
     };
     rows.push(row(
         Band::Plain,

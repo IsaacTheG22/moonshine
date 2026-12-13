@@ -495,7 +495,7 @@ pub fn validate_path(key: &str, path: &Path) -> Result<()> {
                     && path
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")),
-                "Select the VODKA executable (vodka.exe)"
+                "Select the Moonshine executable (vodka.exe)"
             );
             ensure!(
                 !is_launcher_exe(path),

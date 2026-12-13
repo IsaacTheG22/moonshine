@@ -111,7 +111,7 @@ pub(crate) fn run_nvprofile_elevated(_exe: &Path, _root: &Path) -> bool {
 
 /// Warns in the launcher console before Play / Prepare Shaders when foreign
 /// files (such as Victory/ReVictory or LarpCity shader packs) are mixed into
-/// VODKA's `shader-replace/` folder.
+/// Moonshine's `shader-replace/` folder.
 fn warn_foreign_shaders(config: &Config, root: &Path, output: &mut Output) {
     let Some(dir) = crate::pcsetup::resolve_shader_replace_dir(config, root) else {
         return;
@@ -348,7 +348,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     let paths = &config.paths;
     ensure!(
         !config::is_launcher_exe(&paths.larp_exe),
-        "VODKA Executable is set to vodka-launcher.exe (the launcher itself). Select vodka.exe in Settings -> Game & Paths."
+        "Moonshine Executable is set to vodka-launcher.exe (the launcher itself). Select vodka.exe in Settings -> Game & Paths."
     );
     if let Some(reason) = crate::cpu::incompatibility(&paths.larp_exe) {
         anyhow::bail!(reason);
@@ -486,7 +486,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         resolve_mfg_unlocker(root, &paths.game_dir, launch, streamline_dir.is_some())?
     {
         child.env("LARP_MFG_UNLOCKER", mfg);
-        // VODKA already configures the unlocker: keep its first-launch menu closed.
+        // Moonshine already configures the unlocker: keep its first-launch menu closed.
         let ini = root.join(MFG_UI_INI);
         // Only a missing file is an empty one: a file that cannot be read as
         // text keeps the user's settings instead of being replaced.
@@ -1278,7 +1278,7 @@ fn diagnose_exit(
     (message, diagnostics.startup_error(kind, code, &tail))
 }
 
-/// VODKA stopped on an internal error of its own (a Rust panic). Those also
+/// Moonshine stopped on an internal error of its own (a Rust panic). Those also
 /// end with 0xC0000409 (a panic on a thread that cannot unwind) or exit code
 /// 101, which must not be reported as a VRAM, pagefile or GPU problem.
 fn diagnose_panic(kind: Kind, code: Option<i32>, panic: &str) -> String {
@@ -1288,7 +1288,7 @@ fn diagnose_panic(kind: Kind, code: Option<i32>, panic: &str) -> String {
         at.push('…');
     }
     format!(
-        "{} stopped on an internal VODKA error{code}: {at}. Update VODKA to the latest version; if it still happens, report it on GitHub with your logs (Console → Open Logs Folder).",
+        "{} stopped on an internal Moonshine error{code}: {at}. Update Moonshine to the latest version; if it still happens, report it on GitHub with your logs (Console → Open Logs Folder).",
         kind.label()
     )
 }
@@ -1411,7 +1411,7 @@ fn diagnose_run(kind: Kind, code: Option<i32>, panic: Option<&str>, crash_tail: 
 }
 
 /// An unhandled C++ exception (0xE06D7363): thrown by the game or by a graphics
-/// component (driver, Streamline, frame generation). VODKA's crash line names
+/// component (driver, Streamline, frame generation). Moonshine's crash line names
 /// what was thrown; it is shown, with a hint for the causes it points to.
 fn diagnose_cpp_exception(kind: Kind, crash_tail: &str) -> String {
     let lower = crash_tail.to_ascii_lowercase();
@@ -1852,13 +1852,13 @@ mod tests {
         let code = Some(0xC000_0409_u32 as i32);
         for exit in [code, Some(101)] {
             let text = diagnose_run(Kind::Play, exit, panic, "");
-            assert!(text.contains("internal VODKA error") && text.contains("mips.rs:42"));
+            assert!(text.contains("internal Moonshine error") && text.contains("mips.rs:42"));
             let pagefile = diagnose_run(Kind::Play, exit, panic, "The paging file is too small (os error 1455)");
             assert!(pagefile.contains("os error 1455"));
             let memory = diagnose_run(Kind::Play, exit, panic, "LLVM ERROR: out of memory");
             assert!(memory.contains("LLVM") && !memory.contains("1455"));
             let gpu = diagnose_run(Kind::Play, exit, panic, "larp: host GPU failure: device removed");
-            assert!(gpu.contains("GPU failure") && !gpu.contains("internal VODKA error"));
+            assert!(gpu.contains("GPU failure") && !gpu.contains("internal Moonshine error"));
         }
         let fault = "unhandled exception 0xc0000409 at other.dll+0x1234";
         for text in [
@@ -1866,7 +1866,7 @@ mod tests {
             diagnose_run(Kind::Play, code, panic, fault),
             diagnose_run(Kind::Play, Some(0xC000_0005_u32 as i32), panic, ""),
         ] {
-            assert!(!text.contains("internal VODKA error") && !text.contains("VRAM"), "{text}");
+            assert!(!text.contains("internal Moonshine error") && !text.contains("VRAM"), "{text}");
         }
     }
 
@@ -1911,7 +1911,7 @@ mod tests {
             Some(101),
             "panicked at crates\\larp-shader\\src\\emit\\bitcode\\opt.rs:4211:27:",
         );
-        assert!(text.contains("internal VODKA error (0x00000065)"));
+        assert!(text.contains("internal Moonshine error (0x00000065)"));
         assert!(text.contains("opt.rs:4211"));
         assert!(!text.contains("VRAM"));
     }
@@ -2346,7 +2346,7 @@ mod tests {
 
     #[test]
     fn powershell_quoting_doubles_every_quote_powershell_reads_as_one() {
-        assert_eq!(ps_single_quote(r"C:\Games\VODKA 1"), r"'C:\Games\VODKA 1'");
+        assert_eq!(ps_single_quote(r"C:\Games\Moonshine 1"), r"'C:\Games\Moonshine 1'");
         assert_eq!(ps_single_quote(r"C:\It's"), r"'C:\It''s'");
         // PowerShell also ends a single-quoted string at U+2018, U+2019,
         // U+201A and U+201B, and reads a doubled one as that character.
