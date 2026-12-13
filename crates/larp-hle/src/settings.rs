@@ -1239,7 +1239,7 @@ mod tests {
             input(0, false);
         };
         let row = SETTINGS.iter()
-            .filter(|s| s.page == larp_game::settings::Page::Picture && !s.at_launch() && !s.ini_only())
+            .filter(|s| menu::category(s.key) == 0 && !s.at_launch() && !s.ini_only())
             .position(|s| s.target == Target::PanelScale)
             .unwrap();
         press(TOGGLE);

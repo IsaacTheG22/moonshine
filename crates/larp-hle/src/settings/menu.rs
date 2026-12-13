@@ -9,7 +9,7 @@ mod fov;
 
 use std::time::{Duration, Instant};
 
-use larp_game::settings::{Page, Target, When};
+use larp_game::settings::{Target, When};
 use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
 
 use crate::modules::gameinput::mnk;
@@ -46,12 +46,41 @@ const ABOUT_ROWS: usize = 2;
 /// Rows of when its change takes effect.
 const EFFECT_ROWS: usize = 2;
 
-const PAGES: [Page; 2] = [Page::Picture, Page::Untested];
-/// The tab names, in page order. The second page holds the title's
-/// remaining options, whose effect on this host is still being verified.
-const PAGE_NAMES: [&str; PAGE_COUNT] = ["Picture", "Advanced", "Controls"];
-const CONTROLS_PAGE: usize = 2;
-const PAGE_COUNT: usize = 3;
+/// The tabs, in page order: settings by category, then the controls.
+const PAGE_NAMES: [&str; PAGE_COUNT] = ["Display", "Upscale", "Light", "World", "Effects", "Controls"];
+/// One line under the tab bar for each tab.
+const PAGE_ABOUT: [&str; PAGE_COUNT] = [
+    "Resolution, window, frame rate and view.",
+    "Upscaling, frame generation and latency.",
+    "Shadows, ray tracing, lighting and reflections.",
+    "Draw distance, crowds, textures and water.",
+    "Post effects, particles, hair and surfaces.",
+    "Keyboard, mouse and pad.",
+];
+const CONTROLS_PAGE: usize = 5;
+const PAGE_COUNT: usize = 6;
+
+/// The tab a setting is shown on, by its key. Anything not named here is a
+/// world option (the largest group), so a new setting always has a place.
+pub(super) fn category(key: &str) -> usize {
+    match key {
+        "resolution" | "display_mode" | "hdr" | "frame_rate" | "desired_fps" | "sync_interval"
+        | "panel_scale" | "gamma" | "scaling_mode" | "first_person" | "first_person_fov" | "map_msaa"
+        | "graphics_quality_preset" | "async_compute_enabled" | "transfer_queues_enabled" => 0,
+        "ray_reconstruction" | "frame_generation" | "frame_generator" | "reflex" | "frame_warp" | "taa"
+        | "sharpen_intensity" | "vrs_enabled" | "manual_mip_bias" => 1,
+        k if k.starts_with("upscaler") => 1,
+        "lighting_quality" | "global_illumination_quality" | "bvh_quality" | "ssro_sample_count"
+        | "reflection_quality" | "mirror_quality" | "timecycle_quality" | "water_lighting_quality" => 2,
+        k if k.starts_with("rt_") || k.starts_with("volumetrics") || k.starts_with("water_reflection") => 2,
+        k if k.contains("shadow") => 2,
+        "depth_of_field" | "vignette" | "aim_vignette" | "dark_edges" | "heat_haze" | "particle_quality"
+        | "fur_display_quality" | "subsurface_scatter_quality" | "alpha_transmission" | "pom_quality"
+        | "tessellation" | "deepsurface_quality" | "damage_models_enabled" => 4,
+        k if k.starts_with("motion_blur") || k.starts_with("hair_") || k.starts_with("lens_flares") => 4,
+        _ => 3,
+    }
+}
 
 const AIM_SENS_STEPS: &[f32] = &[
     0.0004, 0.0006, 0.0008, 0.0010, 0.0012, 0.0015, 0.0018, 0.0022, 0.0026, 0.0030, 0.0040, 0.0050,
@@ -139,7 +168,7 @@ pub(super) struct Menu {
 /// at the launch alone.
 fn on_page(s: &State, page: usize) -> Vec<usize> {
     (0..s.opts.len())
-        .filter(|&i| s.opts[i].def.page == PAGES[page] && !s.opts[i].def.at_launch() && !s.opts[i].def.ini_only())
+        .filter(|&i| category(s.opts[i].def.key) == page && !s.opts[i].def.at_launch() && !s.opts[i].def.ini_only())
         .collect()
 }
 
@@ -685,9 +714,8 @@ fn when_text(when: When) -> (&'static str, Tone) {
 fn title_bar(page: usize) -> Row {
     let mut title = vec![
         span(1, "MOONSHINE", Tone::Heading),
-        span(11, "Settings", Tone::Dim),
     ];
-    let mut column = 42;
+    let mut column = 12;
     for (i, name) in PAGE_NAMES.iter().enumerate() {
         let tone = if i == page { Tone::Value } else { Tone::Dim };
         let text = if i == page {
@@ -875,6 +903,13 @@ fn show_controls(s: &State) {
 
 /// The panel for the menu as it stands, shown from the next present.
 fn show(s: &mut State) {
+    // A tab with nothing on it (a build or host that leaves its options
+    // out) is skipped: the menu opens on the first tab that has some.
+    if s.menu.page != CONTROLS_PAGE && on_page(s, s.menu.page).is_empty() {
+        if let Some(first) = (0..CONTROLS_PAGE).find(|&p| !on_page(s, p).is_empty()) {
+            s.menu.page = first;
+        }
+    }
     let page = s.menu.page;
     let mut previous = s.menu.slider.take();
     if page == CONTROLS_PAGE {
@@ -886,10 +921,7 @@ fn show(s: &mut State) {
     let top = s.menu.top[page];
     let mut rows = Vec::new();
     rows.push(title_bar(page));
-    let about_page = match PAGES[page] {
-        Page::Picture => "Core picture, upscaling and performance options.",
-        Page::Untested => "Advanced options; some still being verified here.",
-    };
+    let about_page = PAGE_ABOUT[page];
     rows.push(row(
         Band::Plain,
         vec![
@@ -1060,12 +1092,12 @@ mod tests {
                 let mut guard = state();
                 let s = guard.as_mut().unwrap();
                 s.live = true;
-                s.menu.page = 1;
-                let rows = on_page(s, 1);
+                s.menu.page = 2;
+                let rows = on_page(s, 2);
                 let row = rows.iter()
                     .position(|&i| s.opts[i].def.key == "reflection_quality")
                     .unwrap();
-                s.menu.cursor[1] = row;
+                s.menu.cursor[2] = row;
                 act_on(s, CONFIRM);
                 for &action in actions {
                     act_on(s, action);
@@ -1102,6 +1134,32 @@ mod tests {
 
     /// The screen effects' help texts carry their warnings: each is shown whole in the
     /// panel's rows for it, and each label fits before the value's column.
+    #[test]
+    fn categories_place_settings_on_the_expected_tabs() {
+        assert_eq!(category("resolution"), 0);
+        assert_eq!(category("upscaler_mode"), 1);
+        assert_eq!(category("frame_generation"), 1);
+        assert_eq!(category("rt_local_shadows"), 2);
+        assert_eq!(category("local_shadow_quality"), 2);
+        assert_eq!(category("crowd_density"), 3);
+        assert_eq!(category("something_new"), 3);
+        assert_eq!(category("motion_blur_limit"), 4);
+        assert!(category("reflection_quality") < CONTROLS_PAGE);
+        assert_eq!(PAGE_NAMES.len(), PAGE_COUNT);
+        assert_eq!(PAGE_ABOUT.len(), PAGE_COUNT);
+        // Every settings tab has something on it.
+        for page in 0..CONTROLS_PAGE {
+            let n = larp_game::settings::SETTINGS
+                .iter()
+                .filter(|d| category(d.key) == page && !d.at_launch() && !d.ini_only())
+                .count();
+            assert!(n > 0, "tab {} is empty", PAGE_NAMES[page]);
+        }
+        // The tab bar fits the panel.
+        let width: usize = PAGE_NAMES.iter().map(|n| n.len() + 3).sum::<usize>() + 12;
+        assert!(width <= COLUMNS as usize, "{width}");
+    }
+
     #[test]
     fn the_screen_effects_help_fits_the_panel() {
         for key in ["depth_of_field", "vignette", "aim_vignette", "dark_edges", "heat_haze"] {
