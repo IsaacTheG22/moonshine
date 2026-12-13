@@ -10,7 +10,7 @@ No game files, assets, saves, caches, keys or copy-protection circumvention. See
 Moonshine is not affiliated with, authorised by or endorsed by any game developer, publisher or platform holder. Product names and trademarks belong to their owners and are used only to describe compatibility.
 
 ## Rights holders and takedown notices
-If you believe something in this repository infringes your rights, tell us which file or text, where it is, and what right you hold. We review every notice promptly and act on valid ones. Contact the maintainer by opening a private security advisory on this repository (Security tab, "Report a vulnerability") or by emailing the address listed in the repository profile. GitHub's own DMCA process also applies and we respond to it.
+If you believe something in this repository infringes your rights, tell us which file or text, where it is, and what right you hold. We review every notice promptly and act on valid ones. Email **isaacgreenbusiness@gmail.com**, or open a private security advisory on this repository (Security tab, "Report a vulnerability"). GitHub's own DMCA process also applies and we respond to it.
 
 ## Warranty
 The software is provided "as is", without warranty, as set out in the GPL-3.0-or-later.

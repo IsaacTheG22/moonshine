@@ -4,7 +4,7 @@
 Only the latest Moonshine release receives fixes.
 
 ## Reporting a vulnerability
-Please report privately through GitHub: **Security tab → Report a vulnerability** on this repository. Do not open a public issue for security problems.
+Please report privately: email **isaacgreenbusiness@gmail.com**, or use GitHub's **Security tab → Report a vulnerability** on this repository. Do not open a public issue for security problems.
 
 Include what you found, how to reproduce it, the version, and the impact. We aim to acknowledge reports within a week.
 

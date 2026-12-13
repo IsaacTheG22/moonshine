@@ -14,6 +14,6 @@ We want Moonshine to be a welcoming place to build and use software.
 - Spam, advertising, or malware (including fake "download" or "crack" links).
 
 ## Enforcement
-Maintainers may edit, hide or delete comments, close issues, and block accounts that break these rules. To report a problem, use a private security advisory on this repository or contact the maintainer listed in the repository profile.
+Maintainers may edit, hide or delete comments, close issues, and block accounts that break these rules. To report a problem, email isaacgreenbusiness@gmail.com or use a private security advisory on this repository.
 
 This code is adapted from the Contributor Covenant 2.1 (https://www.contributor-covenant.org/version/2/1/code_of_conduct/), licensed CC BY 4.0.
