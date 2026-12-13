@@ -221,6 +221,7 @@ Optional environment variables for troubleshooting are listed below. Restart the
 | --- | --- |
 | `LARP_HITCH_MS=100` | Log frames of 100 ms or longer. Set to `0` to disable these reports. |
 | `LARP_HOST_RAM_FLOOR_MB=768` | Skip new optional GPU copies when free system memory drops below 768 MiB. Off by default. Host copies may take more memory and run slower. |
+| `LARP_ALIAS_ISOLATE_R11=1` | Experimental, off by default. With alias sharing active, give 2D R11G11B10_FLOAT render targets with UAV access distinct ranges in the pool. Try the same shoreline and time of day with and without it for [#1471](https://github.com/skuza-oss/vodka/issues/1471). Compare the target count and total heap size in the log. This can increase VRAM use. Remove the variable and restart to revert. |
 | `LARP_THIN_PRIORITY=normal` | Restore the previous translator thread priority and Windows power policy. |
 | `LARP_GUARD_RT_DISPATCH=1` | Off by default. Bound indirect work for selected lighting programs, including `7a071f906f98311b` in [#1462](https://github.com/skuza-oss/vodka/issues/1462). Compare the same scene with the variable unset. A guard log confirms recording only. The extra pass can cost GPU time or reduce lighting work. The types logged for a dropped signature do not contain live group counts. |
 | `LARP_BG_ECORES=0` | Disable background efficiency-core placement on hybrid CPUs. |
