@@ -1527,6 +1527,35 @@ fn watch_bindings() {
 // Merge F10 edits with the latest external save, even before it has been
 // debounced. Never publish a new snapshot if saving failed.
 fn save_edit(edit: impl FnOnce(&str) -> Result<String, String>) -> Result<PathBuf, String> {
+    save_edit_with(false, edit)
+}
+
+/// The sibling file that keeps the bindings as they were before the game's
+/// first change in a session, or before a migration or reset.
+fn backup_path(path: &Path) -> PathBuf {
+    path.with_extension("ini.bak")
+}
+
+/// Keep `previous` (what is on disk) beside `path` before it is replaced.
+/// A copy already holding the same text is left alone. Never fails the save.
+fn back_up(path: &Path, previous: &str) {
+    if previous.trim().is_empty() {
+        return;
+    }
+    let backup = backup_path(path);
+    if std::fs::read_to_string(&backup).is_ok_and(|old| old == previous) {
+        return;
+    }
+    match save_atomic(&backup, previous) {
+        Ok(()) => tracing::info!(file = %backup.display(), "bindings.ini: backed up before changing it"),
+        Err(error) => tracing::warn!(%error, "bindings.ini: could not back it up"),
+    }
+}
+
+/// `always` backs up even when this session already did: for a reset or a
+/// migration, which replace more than one binding.
+fn save_edit_with(always: bool, edit: impl FnOnce(&str) -> Result<String, String>) -> Result<PathBuf, String> {
+    static BACKED_UP: AtomicBool = AtomicBool::new(false);
     let live = store().ok_or("bindings.ini not active")?;
     let mut raw = live.raw_text.lock().unwrap_or_else(|e| e.into_inner());
     let disk = match std::fs::read_to_string(&live.path) {
@@ -1536,12 +1565,12 @@ fn save_edit(edit: impl FnOnce(&str) -> Result<String, String>) -> Result<PathBu
     };
     // Only expand the unchanged settings-only file that was loaded at boot.
     // An external editor may currently be writing a different, incomplete map.
-    let text = if disk == *raw && matches!(decode_bindings(&disk), Ok((_, false))) {
-        edit(&with_default_keys(&disk))?
-    } else {
-        edit(&disk)?
-    };
+    let migrating = disk == *raw && matches!(decode_bindings(&disk), Ok((_, false)));
+    let text = if migrating { edit(&with_default_keys(&disk))? } else { edit(&disk)? };
     let bindings = parse_bindings(&text, true)?;
+    if text != disk && (always || migrating || !BACKED_UP.swap(true, Relaxed)) {
+        back_up(&live.path, &disk);
+    }
     save_atomic(&live.path, &text).map_err(|e| e.to_string())?;
     live.publish(&mut raw, text, bindings);
     Ok(live.path.clone())
@@ -1865,7 +1894,7 @@ pub(crate) fn set_binding(control_key: &str, vk: Option<u8>) -> Result<PathBuf, 
 }
 
 pub(crate) fn reset_defaults() -> Result<PathBuf, String> {
-    save_edit(|_| Ok(DEFAULT_BINDINGS_INI.to_owned()))
+    save_edit_with(true, |_| Ok(DEFAULT_BINDINGS_INI.to_owned()))
 }
 
 /// The cursor is hidden: mouse and keyboard on, F10 closed, not unlocked via F6,
@@ -3118,6 +3147,8 @@ mod tests {
             .output()
             .unwrap();
         std::fs::remove_file(dir.join("bindings.ini")).unwrap();
+        // The first in-game save keeps the file it replaced.
+        let _ = std::fs::remove_file(backup_path(&dir.join("bindings.ini")));
         std::fs::remove_dir(dir).unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
@@ -4641,5 +4672,22 @@ mod tests {
         // Legacy aliases resolve to the control.
         let found = conflict_names("AircraftYawLeft = Z\nAircraftYawRight = Z\n");
         assert!(conflict_text(&found, "YawLeft").is_some());
+    }
+
+    #[test]
+    fn backups_keep_the_previous_text_once_and_skip_empty_or_unchanged_files() {
+        let dir = std::env::temp_dir().join(format!("moonshine-bindings-backup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bindings.ini");
+        assert_eq!(backup_path(&path), dir.join("bindings.ini.bak"));
+        back_up(&path, "  \n");
+        assert!(!backup_path(&path).exists(), "nothing to keep");
+        back_up(&path, "B = R\n");
+        assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), "B = R\n");
+        back_up(&path, "B = R\n");
+        back_up(&path, "B = T\n");
+        assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), "B = T\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
