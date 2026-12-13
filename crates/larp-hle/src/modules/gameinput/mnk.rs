@@ -427,6 +427,189 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
     ControlMeta { key: "LookRight", aliases: &[], label: "Right Stick Right (Minigame)", about: "Keyboard Right Stick right fallback (hotwiring/lockpicking).", default_text: "L" },
 ];
 
+// ---------------------------------------------------------------------------
+// Binding conflicts (#1638). A key bound to two actions that can be live at
+// the same time presses both. Keys shared between contexts that never overlap
+// (on foot / in a car or boat / in an aircraft) are fine, and so are the
+// deliberate overrides the input path already resolves itself.
+//
+// Context table (`FOOT`, `CAR` = land vehicle or boat, `PLANE`):
+//   every pad button, trigger, Focus, RightStickMouse ........ all contexts
+//   MoveX / LookX (stick keys) ................................ all contexts
+//   Sprint, QuickThrow, SwitchShoulder, Dive .................. on foot only
+//   Horn, Handbrake, Headlights, VehicleAim ................... car / boat
+//   AircraftYawLeft/Right, AircraftGear, AircraftPitch* ....... aircraft
+// Vehicle and aircraft keys need KeyboardDriving = 1, native ones NativeActions = 1;
+// otherwise they are inactive and never conflict.
+//
+// Roles decide who may share a key inside one context:
+//   Pad      buttons and triggers: two of them on one key conflict.
+//   Stick    movement / look keys: conflict with everything live.
+//   Override Horn, Handbrake, yaw: take the key from pad buttons and triggers
+//            (that is how `eval_pad` filters them), so sharing with those is
+//            fine; sharing with another override or native action is not.
+//   Flight   Gear and pitch: `FlightControls::resolve` yields to any pad action
+//            using the key, so they never press together with one.
+//   Native   fires its own game action and leaves the pad press alone, so any
+//            pad action on the same key would fire both, except the pairs in
+//            `INTENDED_SHARES`, which the input path suppresses.
+// ---------------------------------------------------------------------------
+
+const FOOT: u8 = 1;
+const CAR: u8 = 2;
+const PLANE: u8 = 4;
+const EVERYWHERE: u8 = FOOT | CAR | PLANE;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Pad,
+    Stick,
+    Override,
+    Flight,
+    Native,
+}
+
+/// Pairs the input path resolves itself: Sprint is another way to press A,
+/// VehicleAim is LT while driving (excluded from the brake), SwitchShoulder
+/// swallows X while aiming and Dive is LS (crouch) underwater.
+const INTENDED_SHARES: &[(&str, &str)] =
+    &[("Sprint", "A"), ("VehicleAim", "LT"), ("SwitchShoulder", "X"), ("Dive", "LS")];
+
+struct Slot {
+    key: &'static str,
+    contexts: u8,
+    role: Role,
+    keys: Vec<u8>,
+}
+
+fn slots_of(b: &Bindings) -> Vec<Slot> {
+    let one = |vk: u8| if vk == 0 { Vec::new() } else { vec![vk] };
+    let driving = b.vehicle.keyboard_driving;
+    let native = b.native_actions.enabled;
+    let on = |active: bool, contexts: u8| if active { contexts } else { 0 };
+    let mut slots = Vec::new();
+    for (name, bit) in BUTTONS {
+        let keys = b.buttons.iter().filter(|&&(_, bt)| bt == *bit).map(|&(vk, _)| vk).collect();
+        slots.push(Slot { key: name, contexts: EVERYWHERE, role: Role::Pad, keys });
+    }
+    for (index, name) in AXES.iter().enumerate() {
+        let (role, contexts) = match index {
+            0 | 1 => (Role::Pad, EVERYWHERE),
+            10 | 11 => (Role::Flight, on(driving, PLANE)),
+            _ => (Role::Stick, EVERYWHERE),
+        };
+        slots.push(Slot { key: name, contexts, role, keys: b.axes[index].clone() });
+    }
+    let mut add = |key, contexts, role, keys| slots.push(Slot { key, contexts, role, keys });
+    add("Sprint", FOOT, Role::Pad, b.sprint.clone());
+    add("Focus", EVERYWHERE, Role::Pad, b.focus.clone());
+    add("RightStickMouse", EVERYWHERE, Role::Override, one(b.right_stick_mouse));
+    add("Horn", on(driving, CAR), Role::Override, one(b.horn));
+    add("Handbrake", on(driving, CAR), Role::Override, one(b.handbrake));
+    add("AircraftYawLeft", on(driving, PLANE), Role::Override, one(b.aircraft_yaw_left));
+    add("AircraftYawRight", on(driving, PLANE), Role::Override, one(b.aircraft_yaw_right));
+    add("AircraftGear", on(driving, PLANE), Role::Flight, one(b.aircraft_gear));
+    add("Headlights", on(native, CAR), Role::Native, one(b.native_actions.headlights));
+    add("QuickThrow", on(native, FOOT), Role::Native, one(b.native_actions.quick_throw));
+    add("SwitchShoulder", on(native, FOOT), Role::Native, one(b.native_actions.switch_shoulder));
+    add("Dive", on(native, FOOT), Role::Native, one(b.native_actions.dive));
+    add("VehicleAim", on(native, CAR), Role::Native, one(b.native_actions.vehicle_aim));
+    slots
+}
+
+/// Whether `over` takes the key from `under` where both are live.
+fn shadows(over: &Slot, under: &Slot) -> bool {
+    match over.role {
+        Role::Override => under.role == Role::Pad,
+        // `FlightControls::resolve` drops a pitch or gear key that another
+        // button already uses, so the two never fire together.
+        Role::Flight => under.role == Role::Pad,
+        _ => false,
+    }
+}
+
+fn keys_overlap(a: u8, b: u8) -> bool {
+    key_sides(a).iter().any(|side| key_sides(b).contains(side))
+}
+
+/// Every key bound to two actions that can be live together, as
+/// `(key name, control keys)`. Control keys are `CONTROLS[..].key` names,
+/// ordered as the Controls tab lists them.
+fn conflicts_of(b: &Bindings) -> Vec<(String, Vec<&'static str>)> {
+    let slots = slots_of(b);
+    let mut found: Vec<(String, Vec<&'static str>)> = Vec::new();
+    for (i, first) in slots.iter().enumerate() {
+        for second in &slots[i + 1..] {
+            if first.contexts & second.contexts == 0
+                || shadows(first, second)
+                || shadows(second, first)
+                || INTENDED_SHARES.iter().any(|&(x, y)| {
+                    (first.key == x && second.key == y) || (first.key == y && second.key == x)
+                })
+            {
+                continue;
+            }
+            for &vk in first.keys.iter().filter(|&&vk| vk != 0) {
+                if !second.keys.iter().any(|&other| keys_overlap(vk, other)) {
+                    continue;
+                }
+                let name = vk_name(vk);
+                let entry = match found.iter().position(|(n, _)| *n == name) {
+                    Some(at) => &mut found[at].1,
+                    None => {
+                        found.push((name, Vec::new()));
+                        &mut found.last_mut().expect("just pushed").1
+                    }
+                };
+                for key in [first.key, second.key] {
+                    if !entry.contains(&key) {
+                        entry.push(key);
+                    }
+                }
+            }
+        }
+    }
+    let order = |key: &str| CONTROLS.iter().position(|m| m.key == key).unwrap_or(usize::MAX);
+    for (_, keys) in &mut found {
+        keys.sort_by_key(|k| order(k));
+    }
+    found.sort_by_key(|(_, keys)| order(keys[0]));
+    found
+}
+
+/// Keys that two live actions share right now (`F10 -> Controls` warnings).
+#[allow(dead_code)] // for the F10 Controls tab
+pub(crate) fn conflicts() -> Vec<(String, Vec<&'static str>)> {
+    load_bindings().map_or_else(Vec::new, |b| conflicts_of(&b))
+}
+
+fn conflict_text(found: &[(String, Vec<&'static str>)], control_key: &str) -> Option<String> {
+    let canonical = CONTROLS.iter()
+        .find(|m| m.key.eq_ignore_ascii_case(control_key) || m.aliases.iter().any(|a| a.eq_ignore_ascii_case(control_key)))
+        .map_or(control_key, |m| m.key);
+    let label = |key: &'static str| CONTROLS.iter().find(|m| m.key == key).map_or(key, |m| m.label);
+    found.iter().find_map(|(vk, keys)| {
+        keys.iter().any(|k| k.eq_ignore_ascii_case(canonical)).then(|| {
+            let others: Vec<&str> = keys.iter().filter(|k| !k.eq_ignore_ascii_case(canonical)).map(|&k| label(k)).collect();
+            format!("{vk} is also bound to {}", others.join(", "))
+        })
+    })
+}
+
+/// A warning for `control_key` when one of its keys is also bound to another
+/// action live at the same time; `None` when it is clear or mouse and keyboard is off.
+#[allow(dead_code)] // for the F10 Controls tab
+pub(crate) fn conflict_for(control_key: &str) -> Option<String> {
+    let b = load_bindings()?;
+    conflict_text(&conflicts_of(&b), control_key)
+}
+
+fn log_conflicts(b: &Bindings) {
+    for (vk, keys) in conflicts_of(b) {
+        tracing::warn!(key = %vk, actions = ?keys, "bindings.ini: one key is bound to several actions that are live together");
+    }
+}
+
 // Native look's default when a live edit removes AimSensitivity.
 const DEFAULT_AIM_SENSITIVITY: f32 = 0.0015;
 
@@ -1218,6 +1401,7 @@ fn store() -> Option<&'static LiveStore> {
                         sprint = ?b.sprint_mode,
                         "mouse and keyboard: on, as bindings.ini binds them"
                     );
+                    log_conflicts(&b);
                     watch_bindings();
                     Some(LiveStore {
                         path,
@@ -1262,6 +1446,7 @@ impl LiveStore {
     // snapshot and the settings read directly by native hooks are ready.
     fn publish(&self, raw: &mut String, text: String, b: Bindings) {
         *raw = text;
+        log_conflicts(&b);
         let mut snapshot = self.bindings.lock().unwrap_or_else(|e| e.into_inner());
         if b.aim.sensitivity != snapshot.aim.sensitivity {
             crate::mouselook::set_sensitivity(b.aim.sensitivity.unwrap_or(DEFAULT_AIM_SENSITIVITY));
@@ -4388,5 +4573,73 @@ mod tests {
             .find(|(k, _)| *k == larp_core::pad::PadControl::A)
             .map(|(_, v)| v)
             .unwrap_or_default()
+    }
+
+    fn conflict_names(file: &str) -> Vec<(String, Vec<&'static str>)> {
+        conflicts_of(&parse(file).expect("bindings parse"))
+    }
+
+    #[test]
+    fn shipped_defaults_and_legacy_stock_maps_have_no_conflicts() {
+        assert_eq!(conflict_names(DEFAULT_BINDINGS_INI), Vec::new());
+        // Old files without the newer settings use the same stock overlaps.
+        assert_eq!(conflicts_of(&stock_bindings()), Vec::new());
+    }
+
+    #[test]
+    fn one_key_on_two_pad_actions_is_flagged_for_both() {
+        let found = conflict_names(&format!("{DEFAULT_BINDINGS_INI}\nB = R\nX = R\n"));
+        assert_eq!(found, vec![("R".to_owned(), vec!["B", "X"])]);
+        // Case, sides and generic modifiers all count: Shift is both LShift and RShift.
+        let found = conflict_names("MoveUp = W\nB = LShift\nRB = Shift\n");
+        assert_eq!(found, vec![("LShift".to_owned(), vec!["B", "RB"])]);
+        let found = conflict_names("B = LShift\nRB = RShift\n");
+        assert!(found.is_empty(), "left and right sides are different keys");
+    }
+
+    #[test]
+    fn contexts_that_never_overlap_share_keys_but_live_ones_do_not() {
+        // Q is cover on foot and yaw in the aircraft, E interacts on foot and yaws right.
+        assert!(conflict_names("RB = Q\nY = E\nAircraftYawLeft = Q\nAircraftYawRight = E\n").is_empty());
+        // G throws on foot and lowers the gear: separate contexts.
+        assert!(conflict_names("QuickThrow = G\nAircraftGear = G\n").is_empty());
+        // Horn and Handbrake are both live in a car.
+        assert_eq!(
+            conflict_names("Horn = N\nHandbrake = N\n"),
+            vec![("N".to_owned(), vec!["Horn", "Handbrake"])]
+        );
+        // The handbrake takes Space from jump: the shipped override.
+        assert!(conflict_names("X = Space\nHandbrake = Space\n").is_empty());
+        // Headlights fire natively and still press the pad button on the key.
+        assert_eq!(
+            conflict_names("Y = H\nHeadlights = H\n"),
+            vec![("H".to_owned(), vec!["Y", "Headlights"])]
+        );
+        // The stick keys are never shadowed.
+        assert_eq!(
+            conflict_names("MoveUp = W\nHorn = W\n"),
+            vec![("W".to_owned(), vec!["MoveUp", "Horn"])]
+        );
+    }
+
+    #[test]
+    fn disabled_features_free_their_keys() {
+        assert!(conflict_names("Horn = N\nHandbrake = N\nKeyboardDriving = 0\n").is_empty());
+        assert!(conflict_names("Y = H\nHeadlights = H\nNativeActions = 0\n").is_empty());
+        assert!(!conflict_names("Y = H\nHeadlights = H\nNativeActions = 1\n").is_empty());
+    }
+
+    #[test]
+    fn conflict_text_names_the_other_actions_for_the_menu() {
+        let found = conflict_names("B = R\nX = R\nRB = R\n");
+        assert_eq!(found[0].1, vec!["B", "X", "RB"]);
+        let text = conflict_text(&found, "x").expect("X conflicts");
+        assert!(text.starts_with("R is also bound to "), "{text}");
+        assert!(text.contains("Reload / Cancel (B)") && text.contains("Cover / Car Fire (RB)"), "{text}");
+        assert!(!text.contains("Jump / Melee"), "{text}");
+        assert_eq!(conflict_text(&found, "Y"), None);
+        // Legacy aliases resolve to the control.
+        let found = conflict_names("AircraftYawLeft = Z\nAircraftYawRight = Z\n");
+        assert!(conflict_text(&found, "YawLeft").is_some());
     }
 }
