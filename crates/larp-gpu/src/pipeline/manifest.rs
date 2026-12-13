@@ -21,7 +21,7 @@
 //! checked on disk (`super::blobs::on_disk`), so a missing or deleted blob is
 //! made as before.
 //!
-//! The file, `warm-manifest-v1.bin` beside the blobs: [`MAGIC`], the
+//! Both [`manifest_path`] variants use the same format beside the blobs: [`MAGIC`], the
 //! identity (32 bytes), then records of 32 bytes: the title pipeline's key
 //! and its blob's name, 16 bytes each (both are 32 hex digits). A torn last
 //! record is ignored; of two records of one key the later wins. It is written
@@ -44,6 +44,15 @@ use std::sync::{Mutex, OnceLock};
 use larp_shader::emit::Strips;
 
 const FILE: &str = "warm-manifest-v1.bin";
+const WATER_FILE: &str = "warm-manifest-v1-water.bin";
+
+/// Keep the default path and one alternate for the water shader. This lets
+/// a player compare the two without replacing the other variant's index on
+/// every launch. The full identity and blob checks still apply to both.
+fn manifest_path(dir: &Path, water: bool) -> PathBuf {
+    dir.join(if water { WATER_FILE } else { FILE })
+}
+
 const MAGIC: &[u8; 8] = b"VICMAN01";
 /// The first of the identity's parts: a change of the format or of what a
 /// name follows from changes it.
@@ -57,7 +66,7 @@ const RECORD: usize = 32;
 /// diagnostics, and this switch itself.
 const RUNTIME_ONLY: &[&str] = &[
     // Profile storage is independent of pipeline descriptions. The actual
-    // post-processing settings are hashed separately in identity_now.
+    // post-processing settings are hashed separately in parts_now.
     "LARP_DATA_DIR",
     "LARP_UPLOAD_ARENA_SHARED",
     "LARP_UPLOAD_ARENA_AHEAD",
@@ -255,8 +264,30 @@ pub(crate) fn load() {
         return;
     };
     let began = std::time::Instant::now();
-    let Some(identity) = identity_now(dir) else { return };
-    let path = dir.join(FILE);
+    let Some(parts) = parts_now(dir) else { return };
+    let (loaded, found, count, water) = read_manifest(dir, mode, &parts);
+    if MANIFEST.set(loaded).is_err() {
+        return;
+    }
+    let ms = began.elapsed().as_millis() as u64;
+    if count > 0 {
+        tracing::info!(
+            entries = count,
+            water,
+            ?mode,
+            ms,
+            "pipeline warm manifest: loaded, pipelines with a blob on disk are passed over undescribed"
+        );
+    } else {
+        tracing::info!(file = found, water, ?mode, ms, "pipeline warm manifest: no entries");
+    }
+}
+
+/// Select and read the index using one snapshot of all translation inputs.
+fn read_manifest(dir: &Path, mode: Mode, parts: &Parts) -> (Loaded, &'static str, usize, bool) {
+    let identity = parts.identity();
+    let water = parts.water_requested();
+    let path = manifest_path(dir, water);
     let (entries, found) = match std::fs::read(&path) {
         Ok(bytes) => match decode(&bytes, &identity) {
             Some(entries) => (entries, "this build's"),
@@ -270,20 +301,7 @@ pub(crate) fn load() {
     };
     let count = entries.len();
     let loaded = Loaded { mode, path, identity, state: Mutex::new(State { entries, dirty: false }) };
-    if MANIFEST.set(loaded).is_err() {
-        return;
-    }
-    let ms = began.elapsed().as_millis() as u64;
-    if count > 0 {
-        tracing::info!(
-            entries = count,
-            ?mode,
-            ms,
-            "pipeline warm manifest: loaded, pipelines with a blob on disk are passed over undescribed"
-        );
-    } else {
-        tracing::debug!(file = found, ?mode, ms, "pipeline warm manifest: no entries");
-    }
+    (loaded, found, count, water)
 }
 
 /// The mode of a loaded manifest; [`Mode::Off`] without one.
@@ -354,6 +372,12 @@ pub(crate) fn verified(key: &str, expected: &str, actual: Option<&str>) -> bool 
     false
 }
 
+/// An existing blob can acquire a new title mapping without another blob
+/// write. Let the periodic writer checkpoint that case as well.
+pub(super) fn waiting() -> bool {
+    MANIFEST.get().is_some_and(|loaded| state(loaded).dirty)
+}
+
 /// Writes the manifest if it changed (`blobs::save_created`): the number of
 /// entries written, `None` without a manifest or a change. A failed write
 /// is tried again at the next save.
@@ -422,7 +446,7 @@ fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_file_name(format!("warm-manifest-v1.{}.tmp", std::process::id()));
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
     let written = File::create(&tmp)
         .and_then(|mut file| {
             file.write_all(bytes)?;
@@ -489,6 +513,14 @@ struct Parts {
 }
 
 impl Parts {
+    /// Select the alternate index from the same settings snapshot as the hash.
+    /// Only the exact opt-in value uses it. Keep the full setting in the hash.
+    fn water_requested(&self) -> bool {
+        self.env.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case(b"LARP_WATER_RESOLVE") && value.as_slice() == b"1"
+        })
+    }
+
     fn identity(&self) -> [u8; IDENTITY] {
         let mut hash = blake3::Hasher::new();
         let mut part = |bytes: &[u8]| {
@@ -516,8 +548,8 @@ impl Parts {
     }
 }
 
-/// This run's identity, `None` (no manifest) if the executable cannot be read.
-fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
+/// This run's identity and water index choice, if the executable can be read.
+fn parts_now(dir: &Path) -> Option<Parts> {
     let exe = match exe_hash() {
         Ok(exe) => exe,
         Err(e) => {
@@ -542,7 +574,7 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
         modules: [module("d3d12.dll"), module("D3D12Core.dll")],
         env: blob_env(std::env::vars_os()),
     };
-    Some(parts.identity())
+    Some(parts)
 }
 
 /// The settings a translation runs with, matching `crate::shader_cache::build`.
@@ -709,6 +741,48 @@ mod tests {
     }
 
     #[test]
+    fn loading_switches_between_warm_indexes_from_the_captured_environment() {
+        let nonce = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos();
+        let dir = std::env::temp_dir().join(format!("larp-load-water-{}-{nonce}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut off = parts();
+        off.env.clear();
+        let mut on = parts();
+        on.env = blob_env([(OsString::from("LARP_WATER_RESOLVE"), OsString::from("1"))].into_iter());
+        for (file, snapshot, value) in [(FILE, &off, 5), (WATER_FILE, &on, 6)] {
+            write_whole(&dir.join(file), &encode(&snapshot.identity(), vec![(name(3), name(value))])).unwrap();
+        }
+        for (snapshot, value) in [(&off, 5), (&on, 6), (&off, 5)] {
+            let (loaded, _, count, _) = read_manifest(&dir, Mode::On, snapshot);
+            assert_eq!(count, 1);
+            assert_eq!(loaded.state.into_inner().unwrap().entries.get(&name(3)), Some(&name(value)));
+        }
+        on.exe[0] ^= 1;
+        assert_eq!(read_manifest(&dir, Mode::On, &on).2, 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn water_index_uses_the_captured_setting_without_weakening_the_identity() {
+        let mut current = parts();
+        current.env.clear();
+        let original = current.identity();
+        assert!(!current.water_requested());
+        for (key, value, water) in [
+            ("LARP_WATER_RESOLVE", "1", true),
+            ("Larp_Water_Resolve", "1", true),
+            ("LARP_WATER_RESOLVE", "0", false),
+            ("LARP_WATER_RESOLVE", "on", false),
+            ("LARP_WATER_RESOLVE", " 1 ", false),
+            ("LARP_WATER_RESOLVE_OTHER", "1", false),
+        ] {
+            current.env = blob_env([(OsString::from(key), OsString::from(value))].into_iter());
+            assert_eq!(current.water_requested(), water, "{key}={value}");
+            assert_ne!(current.identity(), original);
+        }
+    }
+
+    #[test]
     fn the_environment_leaves_out_runtime_knobs() {
         let vars = [
             "LARP_UPLOAD_ARENA_SHARED", "LARP_UPLOAD_ARENA_AHEAD", "LARP_HEAP_GROW_ONE", "LARP_UPLOAD_HEAP_RETAIN",
@@ -803,11 +877,23 @@ mod tests {
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos();
         let dir = std::env::temp_dir().join(format!("larp-manifest-test-{}-{nonce}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(FILE);
+        let path = manifest_path(&dir, false);
+        assert_eq!(path, dir.join(FILE));
         write_whole(&path, &bytes).unwrap();
         write_whole(&path, &twice).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), twice);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file left");
+        let alternate = manifest_path(&dir, true);
+        let other = [8; IDENTITY];
+        let water = encode(&other, vec![(name(3), name(6))]);
+        write_whole(&alternate, &water).unwrap();
+        let read = |water| std::fs::read(manifest_path(&dir, water)).unwrap();
+        assert_eq!(decode(&read(true), &other).unwrap().get(&name(3)), Some(&name(6)));
+        assert_eq!(decode(&read(true), &identity), None);
+        assert_eq!(decode(&read(false), &identity).unwrap().get(&name(3)), Some(&name(9)));
+        write_whole(&path, &bytes).unwrap();
+        assert_eq!(read(true), water);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
