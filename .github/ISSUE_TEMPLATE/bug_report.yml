@@ -12,8 +12,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: VODKA version
-      description: Include the release tag or build ID. On Windows, check the bottom of the launcher sidebar.
+      label: Moonshine version
+      description: Include the release tag or build ID.
       placeholder: v0.6.3
     validations:
       required: true
@@ -120,7 +120,7 @@ body:
     attributes:
       label: Checks
       options:
-        - label: I'm on the latest VODKA version.
+        - label: I'm on the latest Moonshine version.
           required: true
         - label: On Windows, I reviewed PC Setup.
           required: false

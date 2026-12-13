@@ -1,4 +1,8 @@
+<p align="center"><img src="branding/banner.svg" alt="Moonshine" width="100%"></p>
+
 # Moonshine
+
+[Legal notice](#legal-notice-what-this-repository-does-and-does-not-contain) · [Content policy](CONTENT_POLICY.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License: GPL-3.0-or-later](LICENSE)
 
 Moonshine is an independent, community-maintained fork of [VODKA](https://github.com/skuza-oss/vodka) (v0.7.0 base, by **skuza**), itself a fork of `larp`, an Xbox Series compatibility layer for Windows x64. It is licensed GPL-3.0-or-later. Full credits to every upstream project are in [License and credits](#license-and-credits).
 

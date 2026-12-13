@@ -1,0 +1,24 @@
+Moonshine
+Copyright (C) 2026 Moonshine contributors
+
+Moonshine is free software, licensed under the GNU General Public License,
+version 3 or (at your option) any later version. See LICENSE.
+
+Moonshine is a fork of VODKA (https://github.com/skuza-oss/vodka), copyright
+skuza and VODKA contributors, also GPL-3.0-or-later. Original copyright and
+licence notices in source files are kept as they are.
+
+Upstream projects whose work is included, directly or by porting, are listed
+in the "License and credits" section of README.md. Notable ones:
+  VIctory (Marvisak and contributors), XCL (ivall and contributors),
+  Darner (TrustNo1 and contributors), larp / CNF larp, Community Enhanced larp,
+  larpcity/larp, VI-Ultrawide (outcome), Universal MFG-Unlocker (dashdogy),
+  OceanDrive (SpaYco), Tequila (recompdev), and the contributors named in
+  CHANGELOG.md.
+
+Bundled third-party source keeps its own licence under third-party/ and
+crates/*/ (for example libdeflate, Opus, D3D12MemoryAllocator). See
+THIRD_PARTY.md.
+
+Moonshine is not affiliated with, authorised by or endorsed by any game
+developer or publisher. All trademarks belong to their owners.

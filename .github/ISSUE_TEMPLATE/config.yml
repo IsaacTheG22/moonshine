@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Questions and help
-    url: https://fluxer.gg/KWtkSeP9
-    about: Setup questions and quick help on the VODKA Fluxer server.
-  - name: Experimental Linux setup
-    url: https://github.com/skuza-oss/vodka/blob/main/linux/README.md
-    about: Run the portable build with Proton or Wine and check the required files.
+  - name: Content and rights concerns
+    url: https://github.com/IsaacTheG22/moonshine/blob/main/LEGAL.md
+    about: Rights holders and anyone reporting content that breaks the content policy.
+  - name: Security issues
+    url: https://github.com/IsaacTheG22/moonshine/security/advisories/new
+    about: Report a vulnerability privately.

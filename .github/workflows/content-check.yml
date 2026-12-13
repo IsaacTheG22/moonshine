@@ -1,0 +1,54 @@
+name: Content check
+
+# Enforces CONTENT_POLICY.md: no game files, large binaries or asset-like files.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  content:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Reject files that break the content policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha || '' }}"
+          if [ -n "$base" ]; then
+            files=$(git diff --name-only --diff-filter=AM "$base"...HEAD)
+          else
+            files=$(git ls-files)
+          fi
+          bad=0
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            [ -f "$f" ] || continue
+            case "${f,,}" in
+              *.exe|*.dll|*.pdb|*.pak|*.rpf|*.xvd|*.xvc|*.msixvc|*.xcrd|*.xct|*.iso|*.bik|*.bk2|*.wem|*.bnk|*.ytd|*.ydr|*.yft|*.ydd|*.ytyp|*.ymap|*.save|*.sav)
+                case "$f" in
+                  third-party/*|*/tests/*) ;;
+                  *) echo "::error file=$f::File type not allowed by CONTENT_POLICY.md"; bad=1 ;;
+                esac ;;
+            esac
+            size=$(stat -c %s "$f")
+            if [ "$size" -gt 5242880 ]; then
+              echo "::error file=$f::File is larger than 5 MiB; binaries and game-sized data are not allowed (CONTENT_POLICY.md)"
+              bad=1
+            fi
+          done <<< "$files"
+          exit $bad
+      - name: Reject keys and secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git grep -nIE -- '-----BEGIN (RSA |EC |OPENSSH |)PRIVATE KEY-----' -- . ':!third-party'; then
+            echo "::error::Private key material found"; exit 1
+          fi
