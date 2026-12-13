@@ -4,7 +4,23 @@
 
 [Legal notice](#legal-notice-what-this-repository-does-and-does-not-contain) · [Content policy](CONTENT_POLICY.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License: GPL-3.0-or-later](LICENSE)
 
-Moonshine is an independent, community-maintained fork of [VODKA](https://github.com/skuza-oss/vodka) (v0.7.0 base, by **skuza**), itself a fork of `larp`, an Xbox Series compatibility layer for Windows x64. It is licensed GPL-3.0-or-later. Full credits to every upstream project are in [License and credits](#license-and-credits).
+**Moonshine** is an open-source Xbox Series compatibility layer for Windows x64, built to run a title from a copy you supply. It is aimed at NVIDIA RTX GPUs with Intel or AMD CPUs, and focuses on three things:
+
+1. **Visual stability**: no flicker, black blocks, outlines, grain or halos.
+2. **Seamless keyboard and mouse**: it works out of the box, with no setup needed.
+3. **Performance**: the first-release goal is **40 fps native on the Series X profile with full hardware ray tracing**, at the game's native settings.
+
+Moonshine is an independent fork of [VODKA](https://github.com/skuza-oss/vodka) (v0.7.0 base, by **skuza**), itself a fork of `larp`. It is licensed GPL-3.0-or-later. Full credit to every upstream project is in [License and credits](#license-and-credits).
+
+## Status
+
+**Moonshine has no release yet.** Right now this repository is VODKA v0.7.0 with a new name, documentation and legal files; the Moonshine-specific work has not been built. In particular:
+
+- The program, launcher and file names in this README (`vodka.exe`, `vodka-launcher.exe`, `vodka-win64.zip` and so on) are still the inherited ones and will be renamed before the first release.
+- The [Performance](#performance) tables below are **placeholders**. They contain no measurements yet.
+- Features described below are what the inherited code does today, not what Moonshine promises.
+
+Roadmap, in order: baseline and benchmark setup, visual-stability fixes, keyboard and mouse, performance, and a redesigned F10 settings menu. The first release ships only after the 40 fps goal above is measured on real hardware.
 
 ## Legal notice: what this repository does and does not contain
 
@@ -29,9 +45,9 @@ Moonshine is not affiliated with, authorised by, or endorsed by any game develop
 
 ## Quick start
 
-For a per-user Windows installation, download `VODKA-Setup.exe` and `SHA256SUMS.txt` from the same release. Compare the installer hash using `Get-FileHash -Algorithm SHA256 .\VODKA-Setup.exe` before running it. Choose a dedicated VODKA folder.
+Moonshine has no packaged release yet, so there is no installer or ZIP to download. Until the first release, build from source (see [Build from source](#build-from-source)). Releases, when they exist, will list SHA-256 sums in `SHA256SUMS.txt`; compare them with `Get-FileHash -Algorithm SHA256 <file>` before running anything.
 
-For a portable installation, download `vodka-win64.zip` and `SHA256SUMS.txt` from the same release. Compare the listed hash with the output of `Get-FileHash -Algorithm SHA256 .\vodka-win64.zip`, then extract the ZIP to a writable folder outside your game directory.
+You supply your own copy of the title. This repository and its releases never include one.
 
 To keep launcher settings beside the executable, create an empty file named `vodka-portable.txt` next to `vodka-launcher.exe` before first launch. Existing saves and settings stay where they are.
 
@@ -49,7 +65,7 @@ Keep `vodka-launcher.exe` beside `vodka.exe`. Start on **Play**, choose your gam
 
 To watch the opening videos, turn off **Settings → Game & Paths → Skip Intro Movies** before starting the game.
 
-**Go back to an older version** in **Settings → Game & Paths → Previous versions**. Select an eligible stable release from v0.4.15 onward, then confirm **Install and restart**. This changes the VODKA launcher and runtime together. Game files, saves and caches stay in place. Older launchers may ignore newer settings, so keep a copy of custom settings and shaders. Use **Check updates** to return to the latest release.
+**Go back to an older version** in **Settings → Game & Paths → Previous versions**. Select an eligible stable release from v0.4.15 onward, then confirm **Install and restart**. This changes the launcher and runtime together. (Inherited from VODKA: until Moonshine has its own releases and update channel, this feature is not set up for Moonshine.) Game files, saves and caches stay in place. Older launchers may ignore newer settings, so keep a copy of custom settings and shaders. Use **Check updates** to return to the latest release.
 
 ### First-person camera
 
@@ -124,7 +140,7 @@ Turn on **Ultrawide** in the launcher's Graphics page (or set `LARP_ULTRAWIDE=1`
 
 ### Native PC Keyboard & Mouse Controls
 
-VODKA ships with native 1:1 raw mouse aiming, context-aware per-seat driving/boat/aircraft controls, surgical native RAGE actions (`H` headlights, `G` quick throw/detonate, `X` swap camera shoulder, `Ctrl` underwater dive, `RMB` drive-by aim without braking, scroll-wheel weapon switching, 0 ms minigame right-stick detection), PC keyboard key-cap / PlayStation button prompts, and a live in-game **`F10 → Controls`** editor (ported from `CNF-Mouse-Keyboard`, `Night6767/NativeKeyboardandMouse`, `Darner`, and `larpcity/larp`, GPL-3.0-or-later).
+The inherited VODKA v0.7.0 code ships with native 1:1 raw mouse aiming, context-aware per-seat driving/boat/aircraft controls, surgical native RAGE actions (`H` headlights, `G` quick throw/detonate, `X` swap camera shoulder, `Ctrl` underwater dive, `RMB` drive-by aim without braking, scroll-wheel weapon switching, 0 ms minigame right-stick detection), PC keyboard key-cap / PlayStation button prompts, and a live in-game **`F10 → Controls`** editor (ported from `CNF-Mouse-Keyboard`, `Night6767/NativeKeyboardandMouse`, `Darner`, and `larpcity/larp`, GPL-3.0-or-later).
 
 Keep your current controller scheme. With the default keyboard bindings, use **Shift** to run, **Space** to jump or use the handbrake, **Ctrl** to crouch or lean, **N** for the horn, and **Enter** to confirm menus. For automatic repeated taps, assign **Shift** to **Auto-Sprint Key** and choose **Tap A** under **Sprint Mode**. To mute controller feedback, set **Vibration & Haptics Strength** to **0** in the game's controller settings.
 
@@ -156,46 +172,26 @@ All five shader/hook toggles default to **On** (leaving the title's look and ful
 
 ## Performance
 
-Measured on an **RTX 3070 8 GB** + **Ryzen 5 7600 (6C/12T)**, Xbox Series S preset, **1920×1080**, **DLSS Quality (Preset K)**, **Hardware Ray Tracing ON**, **Native / Frame Generation OFF**, 8 subrender workers, warm caches:
+> **Placeholder: no Moonshine build exists yet, so nothing here has been measured.** Rows marked `TBD` are filled in once the first Moonshine build is benchmarked. VODKA's own published figures were measured by its authors on different hardware and are not Moonshine results, so they are not repeated here; see the [VODKA repository](https://github.com/skuza-oss/vodka) for those.
 
-### VODKA v0.4.0 vs LarpCity `v1.2.6-rc.2` (Back-to-Back Warm Runs, `-NoCardTimes`)
+**Benchmark method (planned):** fixed save and route, 15 s warmup then a 120 s measured run, warm shader cache, on the maintainer's own GPU and CPU (to be recorded here with the driver version). Frame time is reported as median, 1% low (p99) and worst frame, plus stalls over 100 ms per minute and peak VRAM and RAM.
 
-| Benchmark | **VODKA v0.4.0** | LarpCity `v1.2.6-rc.2` (`06c7b857`) | Gain |
+### First-release target
+
+| Profile | Settings | Goal | Result |
+| --- | --- | --- | --- |
+| Series X | Native resolution, hardware RT on, game's native settings, no upscaling | **40 fps** average | `TBD` |
+
+### Moonshine vs VODKA v0.7.0 (same machine, same route)
+
+| Metric | VODKA v0.7.0 | Moonshine | Change |
 | --- | ---: | ---: | ---: |
-| **City — Median (120 s open world)** | **`30.4 fps`** (`33.0 ms`) | `25.4 fps` (`39.4 ms`) | **+19.7%** (`+5.0 fps` / `-6.4 ms`) |
-| **City — Matched Draws (`8.4k–9.1k`)** | **`29.8 fps`** | `26.0 fps` | **+14.6%** (`+3.8 fps`) |
-| **City — 1% Low (p99 frametime)** | **`23.4 fps`** (`42.8 ms`) | `20.4 fps` (`49.1 ms`) | **+14.7%** (`+3.0 fps`) |
-| **City — CPU Frame Prep** | **`3.9 ms`** | `6.3 ms` | **-38.1%** (`-2.4 ms`) |
-| **Prologue — Median (best of 2 `rc.2`)** | **`47.0 fps`** | `43.2 fps` | **+8.8%** (`+3.8 fps`) |
-| **Prologue — 1% Low (p99 frametime)** | **`36.2 fps`** | `33.0 fps` | **+9.7%** (`+3.2 fps`) |
-| **Prologue — Peak VRAM** | **`6,122 MB`** | `6,414 MB` | **-292 MB** |
-
-### Deterministic Prologue Cutscene (Historical Progression, `-NoCardTimes`)
-
-| Metric / Draw Band | Original `cnf` v2 (`ce75e9b`) | **VODKA v0.2.2** | **VODKA v0.3.0 (Fat LTO + PGO)** | Gain vs `cnf` v2 |
-| --- | --- | --- | --- | --- |
-| **Overall Median FPS** | `40.20 fps` (`25.60 ms`) | `49.70 fps` (`20.10 ms`) | **`49.70 fps`** (`20.10 ms`) | **+23.6%** (`-5.50 ms`) |
-| **Overall Mean FPS** | `36.34 fps` | `45.59 fps` | **`47.11 fps`** | **+29.6%** |
-| **500–2000 draws** (interior / close-ups) | `43.80 fps` (`23.90 ms`) | `52.50 fps` (`19.10 ms`) | **`55.20 fps`** (`18.10 ms`) | **+26.0%** (`-5.80 ms`) |
-| **3000–4500 draws** (heavy outdoor / water) | `27.60 fps` (`36.20 ms`) | `35.90 fps` (`27.80 ms`) | **`38.60 fps`** | **+39.9%** |
-| **4500–7000 draws** (peak complexity) | `31.50 fps` (`31.70 ms`) | `35.90 fps` (`27.80 ms`) | **`36.90 fps`** | **+17.1%** |
-| **Time to World Entry** | `60.5 s` | `52.4 s` | **`42.4 s`** | **-29.9%** (`-18.1 s`) |
-| **Peak VRAM** | `7511 MB` | `7428 MB` | **`6415 MB`** | **-1096 MB** |
-
-### Apples-to-Apples Same-Path `v0.2.2` → `v0.3.0` Progression (`LARP_CARD_TIMES=1`, `-Fast`)
-
-| Build (same binary path & warm cache) | Overall Median | Mean | 1% Low | CPU Prep Median | `500–2000` draws | `3000–4500` draws |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **VODKA v0.2.2** baseline | `38.70 fps` (`26.00 ms`) | `39.67 fps` | `25.40 fps` | `6.20 ms` | `49.50 fps` (`22.00 ms`) | `30.20 fps` |
-| **VODKA v0.3.0 (Fat LTO + PGO)** | **`50.00 fps`** (`20.00 ms`) | **`47.14 fps`** | **`33.40 fps`** | **`3.00 ms`** | **`55.70 fps`** (`18.40 ms`) | **`37.60 fps`** |
-| **Net `v0.3.0` Gain vs `v0.2.2`** | **+11.30 FPS (+29.2%)** | **+7.47 FPS** | **+8.00 FPS (+31.5%)** | **-3.20 ms (>2×)** | **+6.20 FPS (-3.60 ms)** | **+7.40 FPS (+24.5%)** |
-
-### Open-World City Stress Test (`v0.3.0`, 15 s warmup + 120 s measurement, `-NoCardTimes`, 7000+ draws)
-
-- **Overall:** **`33.00 fps` median** (`30.30 ms`), **`32.96 fps` mean**, **`48.4 s` world entry**, **`5867 MB` peak VRAM** (with NVIDIA DXCache trimmer reclaiming up to **~3.0 GB** of system RAM working set and `sendprep` gaining up to **1.29 ms/frame** of CPU/GPU overlap).
-- **By draw band:** `3000–4500`: **`37.70 fps`** · `4500–7000`: **`33.10 fps`** · `7000+`: **`32.00 fps`** (`31.30 ms`).
-
-In addition to Sprints 1–8 (which cut D3D12 command-list submissions from **152.5 to 78 lists/frame** and stripped >28,000 static DXIL instructions while keeping bit-exact unfused `SV_Position` invariance), `v0.3.0` adds Fat LTO + Prologue/City PGO (`x86-64-v3`), `RaytraceVBuffer` release-counter removal & `RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES` across 81 compute RT shaders, VRAM `LiveSlab` + `PREFER_FAST_TRACE` DXR acceleration, lock-free descriptor & region hot paths, 8 GB VRAM size-segregated heaps + `ownedslab` + `placeline`, split `sendprep` submissions, the complete **Gimzzy v3.0.0** audio-crackling and RAM/VRAM leak fix pack, and `larp-shader` exact mesh output counts & native f16/interp fixes. See the [changelog](CHANGELOG.md) for full details.
+| Median fps | `TBD` | `TBD` | `TBD` |
+| 1% low (p99) | `TBD` | `TBD` | `TBD` |
+| Stalls over 100 ms per minute | `TBD` | `TBD` | `TBD` |
+| Peak VRAM | `TBD` | `TBD` | `TBD` |
+| Peak RAM | `TBD` | `TBD` | `TBD` |
+| Time to world entry | `TBD` | `TBD` | `TBD` |
 
 ### Offline shader prewarming
 
@@ -211,7 +207,7 @@ Choose **Settings → Advanced → Shader preparation**. **Full** is the launche
 
 For a repeatable GPU crash, enable **Settings → Advanced → GPU crash details** before launching again. This adds diagnostic overhead. Turn it off after collecting the log. Command-line users can set `LARP_D3D12_DRED=hw` for hardware breadcrumbs on supported devices.
 
-Keep the shader cache when updating. The first launch can take longer while VODKA refreshes the pipeline manifest. It loads previously used pipelines and shadow casters while there is enough free RAM and Windows commit space.
+Keep the shader cache when updating. The first launch can take longer while the layer refreshes the pipeline manifest. It loads previously used pipelines and shadow casters while there is enough free RAM and Windows commit space.
 
 The log reports frame intervals of 65 ms or more after startup. Search for `hitch: frame interval` and `DLSS frame generation: paused`. Times are in milliseconds. The preparation, wait and presentation counters can overlap, so adding them can overstate the delay.
 
@@ -261,7 +257,7 @@ The script builds `vodka.exe` with `-C target-cpu=x86-64-v3` and bundles it with
 
 ## License and credits
 
-VODKA is licensed under **GPL-3.0-or-later**. Third-party source retains its upstream notices. Publish each binary release alongside equivalent access to the complete corresponding source for that exact build at no additional charge, including its build scripts, shader sources, and launcher sources when applicable. See [LICENSE](LICENSE) and [GPLv3 section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6).
+Moonshine is licensed under **GPL-3.0-or-later**, as is the VODKA code it is based on. Third-party source retains its upstream notices. Publish each binary release alongside equivalent access to the complete corresponding source for that exact build at no additional charge, including its build scripts, shader sources, and launcher sources when applicable. See [LICENSE](LICENSE) and [GPLv3 section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6).
 
 - **VIctory**, by Marvisak and contributors, provides the original Xbox Series compatibility layer. [VIctory](https://github.com/Marvisak/VIctory).
 - **XCL**, by ivall and contributors, served as a reference for title behavior. The resulting fixes were written in VIctory's code. [XCL](https://github.com/ivall/xcl).
