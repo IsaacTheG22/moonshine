@@ -582,7 +582,6 @@ fn conflicts_of(b: &Bindings) -> Vec<(String, Vec<&'static str>)> {
 }
 
 /// Keys that two live actions share right now (`F10 -> Controls` warnings).
-#[allow(dead_code)] // for the F10 Controls tab
 pub(crate) fn conflicts() -> Vec<(String, Vec<&'static str>)> {
     load_bindings().map_or_else(Vec::new, |b| conflicts_of(&b))
 }
@@ -602,7 +601,6 @@ fn conflict_text(found: &[(String, Vec<&'static str>)], control_key: &str) -> Op
 
 /// A warning for `control_key` when one of its keys is also bound to another
 /// action live at the same time; `None` when it is clear or mouse and keyboard is off.
-#[allow(dead_code)] // for the F10 Controls tab
 pub(crate) fn conflict_for(control_key: &str) -> Option<String> {
     let b = load_bindings()?;
     conflict_text(&conflicts_of(&b), control_key)
@@ -1789,24 +1787,20 @@ fn step_aim_sensitivity(factor: f32) -> Result<PathBuf, String> {
 }
 
 /// Look multiplier while in a vehicle (`VehicleSensitivity`, 1.0 = same as on foot).
-#[allow(dead_code)] // for the F10 Controls tab
 pub(crate) fn vehicle_sensitivity() -> f32 {
     load_bindings().map_or(1.0, |b| b.aim.vehicle_scale)
 }
 
-#[allow(dead_code)] // for the F10 Controls tab
 pub(crate) fn set_vehicle_sensitivity(scale: f32) -> Result<PathBuf, String> {
     let kept = if scale.is_finite() { scale } else { 1.0 }.clamp(crate::mouselook::CONTEXT_SCALE.start, crate::mouselook::CONTEXT_SCALE.end);
     mutate_key("VehicleSensitivity", &[], &format!("{kept:.2}"))
 }
 
 /// Look multiplier while zoomed or aiming through a scope (`ZoomSensitivity`).
-#[allow(dead_code)] // for the F10 Controls tab
 pub(crate) fn zoom_sensitivity() -> f32 {
     load_bindings().map_or(1.0, |b| b.aim.zoom_scale)
 }
 
-#[allow(dead_code)] // for the F10 Controls tab
 pub(crate) fn set_zoom_sensitivity(scale: f32) -> Result<PathBuf, String> {
     let kept = if scale.is_finite() { scale } else { 1.0 }.clamp(crate::mouselook::CONTEXT_SCALE.start, crate::mouselook::CONTEXT_SCALE.end);
     mutate_key("ZoomSensitivity", &[], &format!("{kept:.2}"))
@@ -1847,12 +1841,10 @@ pub(crate) fn set_keyboard_driving(on: bool) -> Result<PathBuf, String> {
 
 /// Whether the keys follow the controller layout the game has active
 /// (`FollowControllerLayout`, default on).
-#[allow(dead_code)] // for the F10 Controls tab
 pub(crate) fn follow_controller_layout() -> bool {
     load_bindings().is_none_or(|b| b.follow_layout)
 }
 
-#[allow(dead_code)] // for the F10 Controls tab
 pub(crate) fn set_follow_controller_layout(on: bool) -> Result<PathBuf, String> {
     mutate_key("FollowControllerLayout", &["follow_controller_layout"], if on { "1" } else { "0" })
 }

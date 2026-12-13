@@ -177,6 +177,7 @@ const AIM_SENS_STEPS: &[f32] = &[
     0.0060,
 ];
 
+const CONTEXT_SENS_STEPS: &[f32] = &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 const STICK_SENS_STEPS: &[f32] = &[0.045, 0.075, 0.100, 0.135, 0.175, 0.220, 0.280, 0.350];
 
 #[derive(Clone, Copy, Debug)]
@@ -190,6 +191,9 @@ enum ControlRow {
     NativeActions,
     WheelWeaponSwitch,
     PromptStyle,
+    FollowLayout,
+    VehicleSensitivity,
+    ZoomSensitivity,
     Bind(usize),
     ResetDefaults,
 }
@@ -230,6 +234,9 @@ fn control_rows(page: usize) -> Vec<ControlRow> {
         ControlRow::NativeActions,
         ControlRow::WheelWeaponSwitch,
         ControlRow::PromptStyle,
+        ControlRow::FollowLayout,
+        ControlRow::VehicleSensitivity,
+        ControlRow::ZoomSensitivity,
     ]
 }
 
@@ -471,8 +478,10 @@ fn control_choice_count(row: ControlRow) -> usize {
         ControlRow::InvertY
         | ControlRow::KeyboardDriving
         | ControlRow::NativeActions
+        | ControlRow::FollowLayout
         | ControlRow::WheelWeaponSwitch => 2,
         ControlRow::SprintMode => mnk::SprintMode::ALL.len(),
+        ControlRow::VehicleSensitivity | ControlRow::ZoomSensitivity => CONTEXT_SENS_STEPS.len(),
         ControlRow::VehicleAutoCenter => 3,
         ControlRow::PromptStyle => mnk::PromptMode::ALL.len(),
         ControlRow::Bind(_) | ControlRow::ResetDefaults => 0,
@@ -495,6 +504,9 @@ fn control_current_idx(row: ControlRow) -> usize {
             AutoCenterMode::On => 2,
         },
         ControlRow::NativeActions => usize::from(mnk::native_actions_enabled()),
+        ControlRow::FollowLayout => usize::from(mnk::follow_controller_layout()),
+        ControlRow::VehicleSensitivity => nearest_idx(CONTEXT_SENS_STEPS, mnk::vehicle_sensitivity()),
+        ControlRow::ZoomSensitivity => nearest_idx(CONTEXT_SENS_STEPS, mnk::zoom_sensitivity()),
         ControlRow::WheelWeaponSwitch => usize::from(mnk::wheel_weapon_switch_enabled()),
         ControlRow::PromptStyle => mnk::PromptMode::ALL
             .iter()
@@ -512,9 +524,13 @@ fn control_choice_text(row: ControlRow, idx: usize) -> String {
         ControlRow::StickSensitivity => {
             format!("{:.3}", STICK_SENS_STEPS[idx.min(STICK_SENS_STEPS.len() - 1)])
         }
+        ControlRow::VehicleSensitivity | ControlRow::ZoomSensitivity => {
+            format!("{:.2}x", CONTEXT_SENS_STEPS[idx.min(CONTEXT_SENS_STEPS.len() - 1)])
+        }
         ControlRow::InvertY
         | ControlRow::KeyboardDriving
         | ControlRow::NativeActions
+        | ControlRow::FollowLayout
         | ControlRow::WheelWeaponSwitch => {
             if idx != 0 { "on" } else { "off" }.to_owned()
         }
@@ -597,6 +613,20 @@ fn apply_control_choice(s: &mut State, row: ControlRow, idx: usize) {
                     file_label(&p)
                 )
             })
+        }
+        ControlRow::FollowLayout => {
+            let on = idx != 0;
+            mnk::set_follow_controller_layout(on).map(|p| {
+                format!("FollowControllerLayout -> {} ({})", if on { "on" } else { "off" }, file_label(&p))
+            })
+        }
+        ControlRow::VehicleSensitivity => {
+            let v = CONTEXT_SENS_STEPS[idx.min(CONTEXT_SENS_STEPS.len() - 1)];
+            mnk::set_vehicle_sensitivity(v).map(|p| format!("VehicleSensitivity -> {v:.2}x ({})", file_label(&p)))
+        }
+        ControlRow::ZoomSensitivity => {
+            let v = CONTEXT_SENS_STEPS[idx.min(CONTEXT_SENS_STEPS.len() - 1)];
+            mnk::set_zoom_sensitivity(v).map(|p| format!("ZoomSensitivity -> {v:.2}x ({})", file_label(&p)))
         }
         ControlRow::PromptStyle => {
             let mode = mnk::PromptMode::ALL.get(idx).copied().unwrap_or_default();
@@ -995,6 +1025,24 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
             "next start",
             "On-screen icon style: auto (PC key caps with bindings.ini), keys, xbox, or playstation.",
         ),
+        ControlRow::FollowLayout => (
+            "Follow game's pad layout",
+            if mnk::follow_controller_layout() { "on" } else { "off" }.to_owned(),
+            "now",
+            "On: keys follow the layout chosen in the game's own controls. Off: always the standard layout.",
+        ),
+        ControlRow::VehicleSensitivity => (
+            "Vehicle mouse sensitivity",
+            format!("{:.2}x", mnk::vehicle_sensitivity()),
+            "now",
+            "Multiplies aim sensitivity while you sit in a vehicle.",
+        ),
+        ControlRow::ZoomSensitivity => (
+            "Zoomed mouse sensitivity",
+            format!("{:.2}x", mnk::zoom_sensitivity()),
+            "now",
+            "Multiplies aim sensitivity while aiming or scoped, for finer control.",
+        ),
         ControlRow::Bind(i) => {
             let m = mnk::CONTROLS[i];
             (m.label, mnk::format_binding(m.key), "rebind", m.about)
@@ -1013,12 +1061,18 @@ fn show_controls(s: &State) {
     let list = control_rows(page);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let top = s.menu.top[page];
+    let clashes = if page == KEYBINDS_PAGE { mnk::conflicts().len() } else { 0 };
+    let about = match clashes {
+        0 => PAGE_ABOUT[page].to_owned(),
+        1 => "1 key is bound to two actions at once; see the Conflict tag.".to_owned(),
+        n => format!("{n} keys are bound to two actions at once; see the Conflict tags."),
+    };
     let mut rows = Vec::new();
     rows.push(title_bar(page));
     rows.push(row(
         Band::Plain,
         vec![
-            span(1, PAGE_ABOUT[page], Tone::Dim),
+            span(1, about, if clashes > 0 { Tone::Later } else { Tone::Dim }),
             span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
         ],
     ));
@@ -1033,8 +1087,10 @@ fn show_controls(s: &State) {
         let (label, value, when, _) = control_row_view(item);
         let label_tone = if selected { Tone::Heading } else { Tone::Text };
         let bind = if let ControlRow::Bind(i) = item { Some(i) } else { None };
-        let when = bind.map_or(when, |i| bind_group(mnk::CONTROLS[i].key));
+        let clash = bind.and_then(|i| mnk::conflict_for(mnk::CONTROLS[i].key));
+        let when = bind.map_or(when, |i| if clash.is_some() { "Conflict" } else { bind_group(mnk::CONTROLS[i].key) });
         let when_tone = match when {
+            "Conflict" => Tone::Later,
             _ if bind.is_some() => Tone::Chip,
             "next start" => Tone::Later,
             _ => Tone::Now,
@@ -1065,7 +1121,11 @@ fn show_controls(s: &State) {
     let effect_text = if s.menu.rebind.is_some() {
         "Press any key or Mouse1-5 to bind it. Esc cancels, Delete clears, Home restores the default.".to_owned()
     } else if let Some(ControlRow::Bind(i)) = list.get(at).copied() {
-        format!("Default: {}. Applies immediately and saves to bindings.ini.", mnk::default_binding(mnk::CONTROLS[i].key))
+        if let Some(clash) = mnk::conflict_for(mnk::CONTROLS[i].key) {
+            format!("Conflict: {clash}. Rebind one of them.")
+        } else {
+            format!("Default: {}. Applies immediately and saves to bindings.ini.", mnk::default_binding(mnk::CONTROLS[i].key))
+        }
     } else {
         "Applies immediately and saves to bindings.ini. Hotkeys: F5 on-foot, F6 cursor, F8 auto-center, [/] sens.".to_owned()
     };
