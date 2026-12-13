@@ -1783,6 +1783,7 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         if let Err(e) = unsafe { host.device.GetDeviceRemovedReason() } {
             removed = true;
             text.push_str(&format!("; device removed: {e}"));
+            crate::fgguard::removed();
             log_removal_context();
         }
         match host.log_messages() {

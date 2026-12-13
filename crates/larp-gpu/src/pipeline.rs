@@ -1190,6 +1190,11 @@ pub fn use_pipeline_cache(dir: std::path::PathBuf) {
     blobs::use_pipeline_cache(dir);
 }
 
+/// The pipeline cache's folder, once the run has one.
+pub(crate) fn cache_dir() -> Option<&'static std::path::Path> {
+    blobs::dir().map(std::path::PathBuf::as_path)
+}
+
 /// The title's watchdog heartbeat is at `at` (`larp_loader::watchdog_heartbeat`):
 /// while the title's threads wait for pipelines it is fed ([`make`]).
 pub fn feed_watchdog_at(at: usize) {

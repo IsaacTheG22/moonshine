@@ -300,6 +300,9 @@ pub fn status() -> String {
     if asked == 0 {
         return String::new();
     }
+    if crate::fgguard::held() {
+        return "Held off for this run: the last run lost the card while generating frames (LARP_FG_SAFE_START).".to_owned();
+    }
     if ASKED_GENERATOR.load(Relaxed) == 3 {
         return "XeSS frame generation is unavailable. Enable it at startup with libxess_fg.dll and libxell.dll installed.".to_owned();
     }
@@ -347,7 +350,7 @@ fn asked() -> u32 {
 /// Intel's swap chain (`crate::xefg`), taken at startup, and the layer's
 /// own generators never stand in for it.
 fn wanted() -> (Generator, u32) {
-    if ASKED_GENERATOR.load(Relaxed) == 3 {
+    if ASKED_GENERATOR.load(Relaxed) == 3 || crate::fgguard::held() {
         return (Generator::Fsr, 0);
     }
     let generator = chosen();
@@ -412,6 +415,7 @@ pub fn set_camera_source(source: fn() -> Option<Camera>) {
 /// runtime, once [`crate::ffx::prepare`] loaded it. The lines to print:
 /// each generator's answer, and what frame generation starts with.
 pub fn prepare() -> Vec<String> {
+    crate::fgguard::start();
     let mut lines = Vec::new();
     for generator in Generator::BOTH {
         let found = OFFERED[generator.index()]
