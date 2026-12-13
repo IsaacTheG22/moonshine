@@ -439,7 +439,7 @@ NativeAim = 1
 AimSensitivity = 0.0015
 InvertY = 0
 MenuMouse = 1
-Prompts = auto
+Prompts = keys
 KeyboardDriving = 1
 VehicleAutoCenter = auto
 NativeActions = 1
@@ -456,30 +456,30 @@ AircraftYawRight = E
 AircraftPitchForward = Shift
 AircraftPitchBack = Ctrl
 AircraftGear = G
-Focus = CapsLock, Mouse4
+Focus = Mouse5, CapsLock, Mouse4
 RightStickMouse = Alt
 MoveUp = W
 MoveDown = S
 MoveLeft = A
 MoveRight = D
-Sprint = none
+Sprint = Shift
 SprintMode = tap
 RT = Mouse1
 LT = Mouse2
 A = Shift, Enter
 B = R, Backspace
 X = Space, X
-Y = F
+Y = E
 LB = Tab
-RB = Q, Mouse5
+RB = Q
 LS = Ctrl
 RS = C, Mouse3
 Menu = Esc
-View = V
+View = M, V
 DpadUp = Up
 DpadDown = Down
 DpadLeft = Left
-DpadRight = E, Right
+DpadRight = Right
 LookUp = I
 LookDown = K
 LookLeft = J
@@ -3509,7 +3509,7 @@ mod tests {
                 UiMode::None, PadState::default(), 0, [0.0; 2], GameplayControls::default(),
             ).buttons
         };
-        assert_eq!(right, b'E');
+        assert_eq!(right, 0x27);
         assert_eq!(prompt(6, C::A), 0x20);
         assert_eq!(press(prompt(6, C::A)), RIGHT | A);
         assert_eq!(press(prompt(7, C::X)), RIGHT | X);
@@ -4162,8 +4162,8 @@ mod tests {
         assert!(parsed.vehicle.keyboard_driving);
         assert_eq!(parsed.vehicle.auto_center, AutoCenterMode::Auto);
         assert_eq!(parsed.sprint_mode, SprintMode::TapA);
-        assert!(parsed.sprint.is_empty());
-        assert_eq!(parsed.focus, vec![0x14, 5]);
+        assert_eq!(parsed.sprint, vec![0x10]);
+        assert_eq!(parsed.focus, vec![6, 0x14, 5]);
         assert_eq!(parsed.aircraft_yaw_left, b'Q');
         assert_eq!(parsed.aircraft_yaw_right, b'E');
 
@@ -4180,11 +4180,11 @@ mod tests {
         let keys_of = |c: C| bound.iter().find(|(k, _)| *k == c).map(|(_, v)| v.clone()).unwrap_or_default();
         assert_eq!(keys_of(C::A), vec![16, 13], "A prompts show Shift first, then Enter");
         assert_eq!(keys_of(C::X), vec![32, b'X']);
-        assert_eq!(keys_of(C::Y), vec![b'F']);
+        assert_eq!(keys_of(C::Y), vec![b'E']);
         assert_eq!(keys_of(C::RightTrigger), vec![1]);
         assert_eq!(keys_of(C::LeftTrigger), vec![2]);
         assert_eq!(keys_of(C::LeftStickUp), vec![b'W']);
-        assert_eq!(keys_of(C::Right), vec![b'E', 39]);
+        assert_eq!(keys_of(C::Right), vec![39]);
         assert!(keys_of(C::RightStickUp).is_empty());
 
         // Dedicated Sprint key in tap/holda mode also surfaces Shift on A prompts; click/hold (LS) does not.
