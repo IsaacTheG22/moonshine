@@ -220,6 +220,7 @@ Optional environment variables for troubleshooting are listed below. Restart the
 | Variable | Effect |
 | --- | --- |
 | `LARP_HITCH_MS=100` | Log frames of 100 ms or longer. Set to `0` to disable these reports. |
+| `LARP_LOG_HITCH_DETAIL=1` | Add a `submission detail for long frame` line to each hitch report (prep split into setup/refresh/send, submit lock wait, async submit). Samples can cross frame boundaries. |
 | `LARP_HOST_RAM_FLOOR_MB=768` | Skip new optional GPU copies when free system memory drops below 768 MiB. Off by default. Host copies may take more memory and run slower. |
 | `LARP_ALIAS_ISOLATE_R11=1` | Experimental, off by default. With alias sharing active, give 2D R11G11B10_FLOAT render targets with UAV access distinct ranges in the pool. Try the same shoreline and time of day with and without it for [#1471](https://github.com/skuza-oss/vodka/issues/1471). Compare the target count and total heap size in the log. This can increase VRAM use. Remove the variable and restart to revert. |
 | `LARP_THIN_PRIORITY=normal` | Restore the previous translator thread priority and Windows power policy. |
