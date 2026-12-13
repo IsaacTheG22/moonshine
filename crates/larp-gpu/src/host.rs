@@ -14953,6 +14953,8 @@ fn allocation_averages_include_all_samples_and_reset_with_the_report() {
 struct Meter {
     since: std::time::Instant,
     frames: u32,
+    /// Submit-ahead statistics accumulate across all seconds in a report.
+    submit_frames: u64,
     #[cfg(feature = "diagnostics")]
     copy_stats_frames: u64,
     drawn: u64,
@@ -14976,6 +14978,7 @@ impl Meter {
         Meter {
             since: now,
             frames: 0,
+            submit_frames: 0,
             #[cfg(feature = "diagnostics")]
             copy_stats_frames: 0,
             drawn: crate::draw::drawn(),
@@ -15089,6 +15092,7 @@ impl Meter {
         }
         let drawn = crate::draw::drawn();
         let frames = f64::from(self.frames);
+        self.submit_frames += u64::from(self.frames);
         let fps = frames / elapsed.as_secs_f64();
         let ms = elapsed.as_secs_f64() * 1000.0 / frames;
         let draws = (drawn - self.drawn) as f64 / frames;
@@ -15269,7 +15273,7 @@ impl Meter {
             #[cfg(feature = "diagnostics")]
             debug_assert_eq!(report_frames, self.copy_stats_frames as f64);
             self.intervals_line();
-            crate::submitahead::line(frames);
+            crate::submitahead::line(std::mem::take(&mut self.submit_frames) as f64);
             crate::reflex::line();
             #[cfg(feature = "diagnostics")]
             crate::descriptor::makings_line();
