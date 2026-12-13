@@ -1,16 +1,19 @@
-# VODKA
+# Moonshine
 
-**[💬 Join VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support on Ko-fi](https://ko-fi.com/skuza)**
+Moonshine is an independent, community-maintained fork of [VODKA](https://github.com/skuza-oss/vodka) (v0.7.0 base, by **skuza**), itself a fork of `larp`, an Xbox Series compatibility layer for Windows x64. It is licensed GPL-3.0-or-later. Full credits to every upstream project are in [License and credits](#license-and-credits).
 
-VODKA (by **skuza**) is a high-performance standalone Windows x64 fork of `larp`, an Xbox Series compatibility layer. It runs the title from a copy you supply and focuses on pushing rendered frame rates, VRAM stability, and effortless PC setup.
+## Legal notice: what this repository does and does not contain
 
-**This repository and its release ZIP contain no original game files, game code, game assets, saves, caches, or proprietary SDK binaries.** Supply your own copy of the Xbox Series title. The project is independent of the game's developer and publisher. The layer uses replacement HLSL written by hand or adapted from the layer's own shader translation output. See `shaders/replace/README.md` in the source tree.
+**This repository contains NO game files of any kind.** It contains only original source code, build scripts, launcher UI, and hand-written or independently generated shader code (HLSL). Specifically, it does **not** contain, and its releases will never contain:
 
-## Community & support
+- game executables, game code, game assets, textures, audio, video, or screenshots taken from a game
+- saves, caches, or shader caches generated from a game
+- encryption keys, licence/ownership data, or tools that remove or bypass copy protection
+- proprietary SDK binaries (third-party runtimes such as DLSS or FidelityFX are downloaded by the user from their publishers under the publishers' own terms)
 
-- Chat, help and news: [VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)
-- Support development: [Ko-fi](https://ko-fi.com/skuza)
-- Mirror (code and releases, used by the launcher when GitHub is down): [git.gtahub.st/skuza/vodka](https://git.gtahub.st/skuza/vodka)
+**You must supply your own legitimately obtained copy of any title you want to run.** Moonshine does not download, host, or distribute games, and no support will be given for obtaining one.
+
+Moonshine is not affiliated with, authorised by, or endorsed by any game developer or publisher. All product names, trademarks and registered trademarks are property of their respective owners and are used here only to describe compatibility. If you are a rights holder with a concern about anything in this repository, please open an issue or contact the maintainer and it will be reviewed promptly.
 
 ## Requirements
 
