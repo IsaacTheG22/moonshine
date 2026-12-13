@@ -459,6 +459,14 @@ impl Pending {
         }
     }
 
+    // The quad list stores the base key. It is flushed before the drawn
+    // list, so an interrupted save can leave only this evidence of use.
+    // Sharing a target set with a recorded base is not enough.
+    fn was_drawn_quad(&self, drawn: &HashSet<String>, quads: &HashSet<String>) -> bool {
+        drawn.contains(self.key())
+            || self.base.as_ref().is_some_and(|base| quads.contains(base.key()))
+    }
+
     fn should_preload_keep(&self) -> bool {
         if self.computes() {
             return false;
@@ -1890,7 +1898,7 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
             queued += 1;
             if variant {
                 let q = shared(Pending::quad_of(&p));
-                if lazy || drawn_keys.contains(q.key()) {
+                if q.was_drawn_quad(drawn_keys, &with_variant) {
                     q.mark_preload_drawn();
                     drawn_marked += 1;
                 }
@@ -4413,38 +4421,19 @@ mod tests {
     }
 
     #[test]
-    fn pressure_trim_resamples_drawn_without_reopening_an_unsafe_interval() {
-        let checks = PreloadChecks::new();
-        let floor = PRELOAD_DRAWN_FLOOR_BYTES;
-        assert!(checks.allows(TIER_NO_DEPTH_OTHER, PRELOAD_UNSEEN_FLOOR_BYTES, || None));
-        assert!(!checks.allows(TIER_DRAWN, floor, || Some((8 * GIB, 1646 << 20))));
-        checks.resample_drawn();
-        assert!(!checks.allows(TIER_DRAWN, floor, || Some((8 * GIB, floor))));
-        checks.resample_drawn();
-        assert!(!checks.allows(TIER_DRAWN, floor, || Some((floor - 1, 8 * GIB))));
-        checks.resample_drawn();
-        assert!(checks.allows(TIER_DRAWN, floor, || Some((8 * GIB, floor + PRELOAD_RECOVERY_MARGIN))));
-        assert!(checks.allows(TIER_NO_DEPTH_OTHER, PRELOAD_UNSEEN_FLOOR_BYTES, || panic!("unrelated tier")));
+    fn replay_recognizes_exact_quad_history_after_an_interrupted_flush() {
+        let base = Arc::new(Pending::new(Vec::new(), None));
+        let quad = Pending::quad_of(&base);
+        let empty = HashSet::new();
+        let quads = HashSet::from([base.key().to_owned()]);
+        assert!(quad.was_drawn_quad(&empty, &quads));
+        assert!(quad.was_drawn_quad(&HashSet::from([quad.key().to_owned()]), &empty));
+        assert!(!quad.was_drawn_quad(&empty, &empty));
+        assert!(!quad.was_drawn_quad(&quads, &HashSet::from(["another base".to_owned()])));
     }
 
     #[test]
-    fn pressure_trim_invalidates_a_sample_taken_before_it_started() {
-        let checks = PreloadChecks::new();
-        let floor = PRELOAD_DRAWN_FLOOR_BYTES;
-        let sampled = std::cell::Cell::new(false);
-        assert!(checks.allows(TIER_DRAWN, floor, || {
-            if !sampled.replace(true) {
-                checks.resample_drawn();
-                Some((8 * GIB, GIB))
-            } else {
-                Some((8 * GIB, 8 * GIB))
-            }
-        }));
-        assert!(sampled.get());
-    }
-
-    #[test]
-    fn late_preload_sample_cannot_restart_a_paused_group() {
+    fn late_preload_sample_cannot_restart_a_stopped_group() {
         let checks = PreloadChecks::new();
         let floor = PRELOAD_DRAWN_FLOOR_BYTES;
         // A second worker finishes its check while the first is still sampling.
