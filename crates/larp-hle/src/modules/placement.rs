@@ -39,7 +39,10 @@
 //!   A thread the card driver starts from the host's own side under Proton
 //!   is not a Windows thread: it takes its creator's mask (Linux), which is
 //!   all of the process's processors unless a bound thread created it. A host
-//!   whose cores are all alike to the process binds nothing.
+//!   whose cores are all alike to the process binds nothing. With
+//!   `LARP_FAST_MIN_PROCESSORS=<n>` a host whose better cores number fewer than
+//!   `n` processors (eight cores without hardware threads, say) takes the
+//!   next class of cores in as well until it has `n`; off unless set.
 //! - `title`: the process is not bound, and a mask of console processors is
 //!   translated: each console processor is one host core, taken in the
 //!   host's order, and the thread may run on every hardware thread of the
@@ -334,6 +337,36 @@ pub(crate) fn bind_background_ecores(ecores_only: bool) {
     }
 }
 
+/// `LARP_FAST_MIN_PROCESSORS=<n>` (off unless set): the fewest processors
+/// the bound set may have. A host whose better cores number fewer, such as
+/// eight cores of one hardware thread each (the console's title has
+/// fourteen processors, and its threads spin and wait on one another), also
+/// gets the cores of the next class down until it has that many.
+fn widen_to() -> Option<u32> {
+    static LEAST: OnceLock<Option<u32>> = OnceLock::new();
+    *LEAST.get_or_init(|| {
+        std::env::var("LARP_FAST_MIN_PROCESSORS").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0)
+    })
+}
+
+/// `bound` with whole classes of the host's cores added, fastest first,
+/// inside `allowed`, until it has `least` processors (or none are left).
+/// `bound` is kept as it is when it has that many.
+fn widen(cores: &[(u8, u64)], bound: u64, allowed: u64, least: u32) -> u64 {
+    let mut classes: Vec<u8> = cores.iter().map(|core| core.0).collect();
+    classes.sort_unstable_by(|a, b| b.cmp(a));
+    classes.dedup();
+    let mut mask = bound;
+    for class in classes {
+        if mask.count_ones() >= least {
+            break;
+        }
+        let of_class = cores.iter().filter(|core| core.0 == class).fold(0, |all, core| all | core.1);
+        mask |= of_class & allowed;
+    }
+    mask
+}
+
 /// The processors the title's threads and the layer's frame threads are
 /// bound to (the module's text): in [`Mode::Fast`] the host's better cores
 /// within the process's processors, where they are fewer than those;
@@ -356,7 +389,22 @@ fn chosen() -> Option<usize> {
         return None;
     };
     // (Inside what the process was started with.)
-    let wanted = better & allowed as u64;
+    let mut wanted = better & allowed as u64;
+    let mut fast = fast;
+    if let Some(least) = widen_to()
+        && let Ok(cores) = classed_cores()
+    {
+        let wider = widen(&cores, wanted, allowed as u64, least);
+        if wider != wanted {
+            tracing::info!(
+                before = listed(wanted),
+                after = listed(wider),
+                "thread placement: LARP_FAST_MIN_PROCESSORS={least}: the better cores are fewer, so the next class joins them"
+            );
+            fast |= wider;
+            wanted = wider;
+        }
+    }
     if wanted == 0 || wanted == allowed as u64 {
         tracing::info!(
             processors = listed(allowed as u64),
@@ -744,7 +792,20 @@ pub(crate) fn module() -> HleModule {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONSOLE_PROCESSORS, largest_cache_mask};
+    use super::{CONSOLE_PROCESSORS, largest_cache_mask, widen};
+
+    #[test]
+    fn widening_adds_next_class_only_when_short() {
+        // Eight single-thread P cores (class 2), eight E cores (class 1), two low-power ones (class 0).
+        let cores: Vec<(u8, u64)> =
+            (0..8).map(|i| (2, 1u64 << i)).chain((8..16).map(|i| (1, 1u64 << i))).chain((16..18).map(|i| (0, 1u64 << i))).collect();
+        let p = 0xff;
+        assert_eq!(widen(&cores, p, 0x3ffff, 8), p);
+        assert_eq!(widen(&cores, p, 0x3ffff, 12), 0xffff);
+        assert_eq!(widen(&cores, p, 0x3ffff, 20), 0x3ffff);
+        // Outside the process's processors nothing joins.
+        assert_eq!(widen(&cores, p, 0x00ff, 12), p);
+    }
 
     #[test]
     fn background_affinity_respects_classes_and_process_restrictions() {
