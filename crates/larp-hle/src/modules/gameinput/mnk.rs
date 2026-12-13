@@ -1679,6 +1679,26 @@ pub(crate) fn set_binding(control_key: &str, vk: Option<u8>) -> Result<PathBuf, 
     mutate_key(control_key, aliases, &val)
 }
 
+/// The shipped default for a control, as `bindings.ini` writes it (from the
+/// default file itself, so the two cannot drift), `none` if it has none.
+pub(crate) fn default_binding(control_key: &str) -> String {
+    let aliases = CONTROLS.iter().find(|m| m.key.eq_ignore_ascii_case(control_key)).map_or(&[][..], |m| m.aliases);
+    DEFAULT_BINDINGS_INI
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .find(|(k, _)| {
+            let k = k.trim();
+            k.eq_ignore_ascii_case(control_key) || aliases.iter().any(|a| a.eq_ignore_ascii_case(k))
+        })
+        .map_or_else(|| "none".to_owned(), |(_, v)| v.trim().to_owned())
+}
+
+/// Puts one control back to its shipped default, leaving the rest alone.
+pub(crate) fn restore_binding(control_key: &str) -> Result<PathBuf, String> {
+    let aliases = CONTROLS.iter().find(|m| m.key.eq_ignore_ascii_case(control_key)).map_or(&[][..], |m| m.aliases);
+    mutate_key(control_key, aliases, &default_binding(control_key))
+}
+
 pub(crate) fn reset_defaults() -> Result<PathBuf, String> {
     save_edit(|_| Ok(DEFAULT_BINDINGS_INI.to_owned()))
 }
