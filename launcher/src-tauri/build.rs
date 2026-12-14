@@ -20,7 +20,7 @@ fn emit_shipped_shaders() {
             };
             let shipped = match ext.to_ascii_lowercase().as_str() {
                 "hlsl" => path.with_extension("dxil"),
-                "views" | "interface" => path,
+                "views" | "interface" | "cbvs" | "srvs" | "tsrvs" | "tuavs" => path,
                 _ => continue,
             };
             if let Some(name) = shipped.file_name().and_then(|n| n.to_str()) {
@@ -49,6 +49,7 @@ fn emit_shipped_shaders() {
 
 fn main() {
     println!("cargo:rerun-if-changed=icons/icon.ico");
+    println!("cargo:rerun-if-changed=icons/icon.png");
     // Release identity checked by scripts/build-release.ps1 (see apps/larp/build.rs).
     println!("cargo:rerun-if-env-changed=MOONSHINE_BUILD_ID");
     let id = env::var("MOONSHINE_BUILD_ID").ok().filter(|v| !v.is_empty());

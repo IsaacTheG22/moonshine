@@ -28,13 +28,14 @@
     (0xb4b0427232707598, Rule::LanePairs), // CS_ShadowRenderTiledMiscHairPPPC
     (0xabd7a22106898c66, Rule::LanePairs), // CS_ShadowRenderTiledMiscHairAlphaPPPC
     (0xd7db57731ada919b, Rule::LanePairs), // CS_ShadowRenderTiledCascadesAlphaPPPC
-    (0x191ecaed66eea3b1, Rule::LanePairs), // CS_ShadowRenderTiledCascades
-    (0xbe6ce5d849d51127, Rule::LanePairs), // CS_ShadowRenderTiledCascadesCB
+
+    // Adapted from @frizzynero (nerofrizzy/Whiskey v0.1.1).
+    // CS_ShadowRenderTiledCascadesAlphaCB and CS_ShadowRenderTiledCascadesCB, two of the six
+    // #432 routes, moved to paired lanes like the ten above: the sun's tiled shadows. The
+    // stripped form meets at 144 group barriers a pass (128 threads); paired lanes at 1
+    // (64 threads, two console lanes each). Reversed via LARP_PAIRED_SHADOWS=0.
     (0x922e1d0ee1e19a85, Rule::LanePairs), // CS_ShadowRenderTiledCascadesAlphaCB
-    (0xce79e9eba7ae0348, Rule::LanePairs), // CS_ShadowRenderTiledCascadesPPPC
-    (0x20b78ee12ecdb57d, Rule::LanePairs), // CS_ShadowRenderTiledCascadesCBPPPC
-    (0xf133e35efed2a48a, Rule::LanePairs), // CS_ShadowRenderTiledCascadesAlphaCBPPPC
-    (0xfa0bd10a35bfef3c, Rule::LanePairs), // CS_ShadowRenderTiledMiscAlphaPPPC
+    (0xbe6ce5d849d51127, Rule::LanePairs), // CS_ShadowRenderTiledCascadesCB
 
     // CS_GenerateShadowMasks_HairOnly (8 x 8 threads: one 8 x 8-pixel tile per console wave).
     // The wave is the tile, and its 64 lanes are also 64 workers on a list:
@@ -251,24 +252,14 @@
     // this program's group grid, one host wave's tiles of one list, differing from frame to
     // frame. Under vkd3d-proton the same form lost none.
     (0x1aa2_47ed_3653_b616, Rule::LocalWaves),
-    // CS_Tiling_Generate_Water (8 x 8 x 1: one lane per water tile, the group's first thread).
-    // Its wave-wide values are the reservations of its two tile lists alone (0x188-0x244 and
-    // 0x248-0x31c: `s_bcnt1_i32_b64` and `buffer_atomic_add` by the first lane, the base by
-    // `v_readfirstlane_b32`, a lane's place by `v_mbcnt`). The first-lane read at 0x7c is of a
-    // value made of scalars. As the title wrote it, it only translated this way, after its
-    // other forms. With its rule for full-resolution reflections
-    // (`by_hash::CODE`: the test of the two widths is a scalar branch) an earlier form
-    // translates too, the one with the lane masks and the base exchanged between the two host
-    // waves around group barriers, at either resolution: the form that lost tiles for
-    // TV_GenerateTiles above. Named here, it keeps the form it has had (VODKA #1224).
-    (0x5e7c_d6d3_557a_6c35, Rule::LocalWaves),
 
-    // megafist-dragon, VODKA #468, via recompdev/tequila 94e3ef88.
+    // megafist-dragon, VODKA #468, via recompdev/tequila 94e3ef88; paired-lane route
+    // adapted from @frizzynero (nerofrizzy/Whiskey v0.1.1), reversible via LARP_PAIRED_SHADOWS=0.
     // CS_RTConstantCostShadowsTileClassificationNormalCones (8 x 8 threads, one console wave): the
     // classifier of the constant-cost RT local shadows (`rt_local_shadows` medium and above), one
     // thread per 2 x 2 tiles (16 x 16 render pixels). Without a rule it comes out in the per-half-wave
     // form on 32-lane hosts (its waterfall reads at 0x2510-0x252c fail the allocation-idiom check).
-    (0x2620_6188_6907_2a85, Rule::WaveWide),
+    (0x2620_6188_6907_2a85, Rule::LanePairs),
     // CS_TraceShadowRays_ScreenSpaceOnlyFullRes (8 x 8 threads: one 8 x 8-pixel tile per console
     // wave), same path. 0x1308-0x1330: `s_bcnt1_i32_b64` of VCC choose the whole tile's path ("some
     // pixel needs a ray", "every pixel is below the cut-off"); a half-wave would choose for its four

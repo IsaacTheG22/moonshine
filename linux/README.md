@@ -1,10 +1,10 @@
 # Moonshine on Linux (experimental)
 
-Use the Windows **portable ZIP** with [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) and Proton, or with a configured Wine prefix. The scripts launch the command-line runtime directly. They do not require WebView2 or the Windows installer. Direct3D 12 runs through [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton). Skip the Windows Agility SDK download on Linux.
+The Linux desktop launcher runs natively with Python and Tk. It starts the Windows runtime with [umu-launcher](https://github.com/Open-Wine-Components/umu-launcher) and Proton, or with a configured Wine prefix. The scripts launch the command-line runtime directly. They do not require WebView2 or the Windows installer. Direct3D 12 runs through [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton). Skip the Windows Agility SDK download on Linux.
 
 You need an x86-64-v3 CPU with AVX2, a current 64-bit Vulkan driver, a supported GPU and your own game files. Check `vulkaninfo --summary` for the hardware GPU before troubleshooting Moonshine. A software renderer is unsuitable. The community reported gameplay on NVIDIA with GE-Proton 11-17 in [#204](https://github.com/skuza-oss/moonshine/pull/204). That report covers an earlier build. Other drivers, GPUs and releases need testing.
 
-## Quick start with Proton
+## Optional native launcher preview
 
 1. Download `moonshine-win64.zip` and `SHA256SUMS.txt` from the same release. Compare `sha256sum moonshine-win64.zip` with the ZIP entry. Extract into a new, writable folder on a Linux filesystem, separate from the game. Open a terminal there.
 2. Install Bash, coreutils, curl, cabextract and umu-launcher through your distribution or trusted upstream packages. Install a recent [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) or Proton Experimental. The scripts look in common Steam locations. To pick a specific install, set `PROTONPATH` to its directory, for example `export PROTONPATH="$HOME/.local/share/Steam/steamapps/common/Proton - Experimental"`.
@@ -16,10 +16,11 @@ bash linux/setup.sh --install-compiler
 bash linux/setup.sh --check
 bash linux/run.sh --config
 bash linux/run.sh --dry-run "/path/to/title" -- --console series-s
-bash linux/run.sh "/path/to/title" -- --console series-s
+bash linux/run.sh --prepare full "/path/to/title"
+LARP_FRAME_GENERATION=off bash linux/run.sh "/path/to/title" -- --console series-s
 ```
 
-**Only the last command starts gameplay.** `setup.sh --check` checks local files and tools. `run.sh --print-env "/path/to/title"` previews the command. Both avoid starting a runner or creating state. `--config` starts the runtime to show paths. The first Proton invocation may initialize the prefix and let umu provision its Steam runtime. `--dry-run` loads the supplied image and binds imports without passing `--execute`. Use only trusted files and mods. Neither check confirms rendering.
+**Only the last command starts gameplay.** Substitute `balanced` or `fast` for `full` to change preparation mode. Preparation uses the same prefix and cache as gameplay. `setup.sh --check` checks local files and tools. `run.sh --print-env "/path/to/title"` previews the command. Both avoid starting a runner or creating state. `--config` starts the runtime to show paths. The first Proton invocation may initialize the prefix and let umu provision its Steam runtime. `--dry-run` loads the supplied image and binds imports without passing `--execute`. Use only trusted files and mods. Neither check confirms rendering.
 
 ## Existing Wine installation
 
@@ -35,7 +36,7 @@ Then use the same setup and run commands above. The wrapper requests native D3D1
 
 ## Graphics and optional libraries
 
-The portable ZIP does not include the optional GPU runtimes. Auto uses DLSS where available, then FSR, then the game's own upscaler. For FSR, use a trusted matching pair of Windows x64 files named `amd_fidelityfx_loader_dx12.dll` and `amd_fidelityfx_upscaler_dx12.dll`. Point to their folder before starting the wrapper.
+Neither portable archive includes the optional GPU runtimes. Auto uses DLSS where available, then FSR, then the game's own upscaler. For FSR, use a trusted matching pair of Windows x64 files named `amd_fidelityfx_loader_dx12.dll` and `amd_fidelityfx_upscaler_dx12.dll`. Point to their folder before starting the wrapper.
 
 ```bash
 export LARP_FSR_PATH="$HOME/.local/share/moonshine/fsr"

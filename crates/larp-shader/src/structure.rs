@@ -742,10 +742,7 @@ thread_local! {
 /// lane-mask branch is taken ([`Atom::QuadLive`] not made): for a program whose form with
 /// them going on with their quad does not translate.
 pub fn without_live_quads<T>(f: impl FnOnce() -> T) -> T {
-    let was = LIVE_QUADS.replace(false);
-    let r = f();
-    LIVE_QUADS.set(was);
-    r
+    crate::with_translation_setting(&LIVE_QUADS, false, f)
 }
 
 /// Builds the per-lane form of `program`.
@@ -1185,25 +1182,6 @@ impl<'a> Lanes<'a> {
         self.active.retain(|lo| !split.contains(lo));
         let mut left = HashMap::new();
         let mut revived = HashSet::new();
-        // Each stripped branch checks EXEC reads outside its own region.
-        // Resolve the reads and their defining blocks once in instruction order.
-        // A definition in the reading block can never cross a region boundary.
-        let mut exec_reads = Vec::new();
-        if !sites.is_empty() {
-            exec_reads.reserve(blocks.len());
-            for (t, block) in blocks.iter().enumerate() {
-                let mut reads = Vec::new();
-                for inst in &block.insts {
-                    let Some(k) = self.key(|r| inst.read(r), EXEC) else { continue };
-                    if let Some(&(x, _)) = self.defs.get(&k.0).or_else(|| self.phis.get(&k.0))
-                        && x != t
-                    {
-                        reads.push((x, k));
-                    }
-                }
-                exec_reads.push(reads);
-            }
-        }
         let mut leaks = HashSet::new();
         for site in &sites {
             let Some(gone) = self.left[site.block] else { continue };
@@ -1262,8 +1240,10 @@ impl<'a> Lanes<'a> {
                     let e = self.edge(cond[q], q, taken);
                     handed.push(((lo, hi), e));
                 }
-                for &(x, k) in &exec_reads[t] {
-                    if site.region[x] {
+                for inst in &block.insts {
+                    let Some(k) = self.key(|r| inst.read(r), EXEC) else { continue };
+                    let made = self.defs.get(&k.0).or(self.phis.get(&k.0)).map(|d| d.0);
+                    if made.is_some_and(|x| site.region[x]) {
                         handed.push((k, Bool::TRUE));
                     }
                 }
@@ -1883,5 +1863,30 @@ fn check_reducible(p: &Program, order: &[usize], index: &[usize]) -> Result<(), 
             what: "irreducible control flow",
         }),
         None => Ok(()),
+    }
+}
+
+// Adapted from hodenbaer's #1505 at bbc4959765855a2c1938f800e5d4c37eae6aa3af.
+#[cfg(all(test, panic = "unwind"))]
+mod worker_unwind {
+    use super::{LIVE_QUADS, without_live_quads};
+    use std::panic::{catch_unwind, panic_any};
+
+    #[test]
+    fn live_quads_return_only_after_the_outer_scope_exits() {
+        let fail_translation = || {
+            let failed =
+                catch_unwind(|| without_live_quads(|| panic_any(LIVE_QUADS.get()))).unwrap_err();
+            assert_eq!(failed.downcast_ref(), Some(&false));
+        };
+        assert!(LIVE_QUADS.get());
+        without_live_quads(|| {
+            fail_translation();
+            assert!(!LIVE_QUADS.get());
+        });
+        assert!(LIVE_QUADS.get());
+
+        fail_translation();
+        assert!(LIVE_QUADS.get());
     }
 }

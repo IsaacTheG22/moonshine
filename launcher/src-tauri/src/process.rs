@@ -2,7 +2,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus, Stdio},
     sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -12,10 +12,38 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
+pub(crate) mod crash;
+
 use crate::{
-    config::{self, Config, GAME_EXE, PlayStationInput},
+    config::{self, Config, PlayStationInput},
     settings::{self, DEFAULT, SETTINGS, Values},
 };
+
+#[cfg(all(test, windows))]
+use crate::config::GAME_EXE;
+mod diagnose;
+use diagnose::*;
+mod environment;
+use crate::platform::LaunchContext;
+#[cfg(target_os = "linux")]
+pub(crate) use environment::dry_check;
+#[cfg(windows)]
+pub(crate) use environment::is_managed_larp_env;
+use environment::*;
+mod evidence;
+use evidence::*;
+mod output;
+pub(crate) use output::Output;
+use output::read_lines;
+mod plan;
+use plan::*;
+mod preparation;
+use preparation::*;
+mod runner;
+use runner::*;
+mod runtimes;
+pub use runtimes::runtime_dir;
+use runtimes::*;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +74,7 @@ struct Status {
     failed: bool,
     cancelled: bool,
     startup_error: Option<StartupError>,
+    crash: Option<crash::Crash>,
 }
 
 #[derive(Serialize, Clone)]
@@ -57,24 +86,18 @@ pub struct Line {
 #[derive(Default)]
 struct Active {
     kind: Option<Kind>,
-    child: Option<Child>,
     cancelled: bool,
 }
 
 #[derive(Clone, Default)]
 pub struct Runner {
     active: Arc<Mutex<Active>>,
+    pub(crate) history: Arc<Mutex<crate::diagnostics::History>>,
 }
 
-pub fn command(path: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut command = Command::new(path);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    command
-}
+pub(crate) use crate::platform::{command, ensure_nvprofile, run_nvprofile_elevated};
+#[cfg(all(test, windows))]
+use crate::platform::{nvprofile_probe, ps_single_quote};
 
 fn ps_single_quote(text: &str) -> String {
     // PowerShell reads U+2018, U+2019, U+201A and U+201B as a single quote too.
@@ -1475,8 +1498,11 @@ fn cpp_specific_hint(lower: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod tests_evidence;
+#[cfg(all(test, windows))]
+mod tests_launch;
+#[cfg(test)]
+mod tests_preparation;
 
     const HOST: &str = "2026-12-12T10:41:33.655710Z ERROR larp_gpu::host: host device: no D3D12 device; command lists will not run error=Fehler (0x887E0003)";
     const SDK: &str = "Error: The D3D12 SDK version configuration of the host exe is invalid.";

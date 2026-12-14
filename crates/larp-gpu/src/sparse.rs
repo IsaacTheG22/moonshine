@@ -459,6 +459,8 @@ pub(crate) fn send(host: &crate::host::Host) {
             return;
         }
         let now = crate::host::now_us();
+        #[cfg(all(test, windows))]
+        let now = idle_test::NOW.take().unwrap_or(now);
         if now < next {
             return;
         }
@@ -554,8 +556,8 @@ struct TileRun {
 }
 
 /// Coalesces adjacent contiguous tile runs sorted by `tile` within one `(resource, heap)` group.
-fn coalesce_runs(sorted: impl IntoIterator<Item = TileRun>) -> smallvec::SmallVec<[TileRun; 4]> {
-    let mut out = smallvec::SmallVec::<[TileRun; 4]>::new();
+fn coalesce_runs(sorted: impl IntoIterator<Item = TileRun>) -> Vec<TileRun> {
+    let mut out: Vec<TileRun> = Vec::new();
     for run in sorted {
         if let Some(prev) = out.last_mut()
             && prev.tile.checked_add(prev.tiles) == Some(run.tile)
@@ -576,75 +578,25 @@ fn coalesce_runs(sorted: impl IntoIterator<Item = TileRun>) -> smallvec::SmallVe
     out
 }
 
-// Keep short batches inline. Larger arrays live only until this update
-// finishes and can serve the next resource/heap pair in the same call.
-#[derive(Default)]
-struct TileBatch {
-    coords: smallvec::SmallVec<[D3D12_TILED_RESOURCE_COORDINATE; 4]>,
-    sizes: smallvec::SmallVec<[D3D12_TILE_REGION_SIZE; 4]>,
-    flags: smallvec::SmallVec<[D3D12_TILE_RANGE_FLAGS; 4]>,
-    offsets: smallvec::SmallVec<[u32; 4]>,
-    counts: smallvec::SmallVec<[u32; 4]>,
-}
-
-impl TileBatch {
-    fn fill(&mut self, runs: &[TileRun]) {
-        self.coords.clear();
-        self.sizes.clear();
-        self.flags.clear();
-        self.offsets.clear();
-        self.counts.clear();
-        self.coords.reserve(runs.len());
-        self.sizes.reserve(runs.len());
-        self.flags.reserve(runs.len());
-        self.offsets.reserve(runs.len());
-        self.counts.reserve(runs.len());
-        for r in runs {
-            self.coords.push(D3D12_TILED_RESOURCE_COORDINATE { X: r.tile, Y: 0, Z: 0, Subresource: 0 });
-            self.sizes.push(D3D12_TILE_REGION_SIZE { NumTiles: r.tiles, UseBox: false.into(), ..Default::default() });
-            self.flags.push(if r.heap_tile.is_some() { D3D12_TILE_RANGE_FLAG_NONE } else { D3D12_TILE_RANGE_FLAG_NULL });
-            self.offsets.push(r.heap_tile.unwrap_or(0));
-            self.counts.push(r.tiles);
-        }
-    }
-}
-
-#[test]
-fn tile_batch_reuses_storage_without_carrying_mapped_ranges_into_unmaps() {
-    let mut batch = TileBatch::default();
-    let mapped = TileRun { tile: 3, tiles: 2, heap_tile: Some(5) };
-    batch.fill(&[mapped]);
-    assert!(!batch.coords.spilled() && !batch.sizes.spilled() && !batch.flags.spilled());
-    assert!(!batch.offsets.spilled() && !batch.counts.spilled());
-    batch.fill(&[mapped; 8]);
-    assert_eq!(batch.flags.as_slice(), &[D3D12_TILE_RANGE_FLAG_NONE; 8]);
-    assert_eq!(batch.offsets.as_slice(), &[5; 8]);
-    let storage = batch.coords.as_ptr();
-    batch.fill(&[TileRun { tile: 17, tiles: 6, heap_tile: None }]);
-    assert_eq!(batch.coords.as_ptr(), storage);
-    assert_eq!(batch.coords.len(), 1);
-    assert_eq!(batch.coords[0].X, 17);
-    assert_eq!(batch.sizes.len(), 1);
-    assert_eq!(batch.sizes[0].NumTiles, 6);
-    assert_eq!(batch.flags.as_slice(), &[D3D12_TILE_RANGE_FLAG_NULL]);
-    assert_eq!(batch.offsets.as_slice(), &[0]);
-    assert_eq!(batch.counts.as_slice(), &[6]);
-}
-
 /// `ops` on `queue`: one `UpdateTileMappings` a buffer and heap (to NULL: a buffer),
 /// with contiguous tile runs coalesced into fewer regions/ranges.
 fn update(queue: &ID3D12CommandQueue, ops: &mut [Op]) {
     let group_key = |o: &Op| (o.resource.as_raw() as usize, o.heap.as_ref().map_or(0, |h| h.0.as_raw() as usize));
     ops.sort_by_key(|o| (group_key(o), o.tile));
-    let mut batch = TileBatch::default();
     for group in ops.chunk_by(|a, b| group_key(a) == group_key(b)) {
         let runs = coalesce_runs(group.iter().map(|o| TileRun {
             tile: o.tile,
             tiles: o.tiles,
             heap_tile: o.heap.as_ref().map(|h| h.1),
         }));
-        batch.fill(&runs);
-        let TileBatch { coords, sizes, flags, offsets, counts } = &batch;
+        let coords: Vec<D3D12_TILED_RESOURCE_COORDINATE> =
+            runs.iter().map(|r| D3D12_TILED_RESOURCE_COORDINATE { X: r.tile, Y: 0, Z: 0, Subresource: 0 }).collect();
+        let sizes: Vec<D3D12_TILE_REGION_SIZE> =
+            runs.iter().map(|r| D3D12_TILE_REGION_SIZE { NumTiles: r.tiles, UseBox: false.into(), ..Default::default() }).collect();
+        let flag = if group[0].heap.is_some() { D3D12_TILE_RANGE_FLAG_NONE } else { D3D12_TILE_RANGE_FLAG_NULL };
+        let flags: Vec<D3D12_TILE_RANGE_FLAGS> = vec![flag; runs.len()];
+        let offsets: Vec<u32> = runs.iter().map(|r| r.heap_tile.unwrap_or(0)).collect();
+        let counts: Vec<u32> = runs.iter().map(|r| r.tiles).collect();
         let n = runs.len() as u32;
         // SAFETY: our queue, a live reserved buffer and heap; arrays of `n` each; the regions lie
         // in the buffer and the heap ranges in the heap (pieces of it).
@@ -703,6 +655,69 @@ pub(crate) fn counts(class: Class) -> Counts {
     }
 }
 
+#[cfg(all(test, windows))]
+pub(crate) mod idle_test {
+    use super::*;
+    use crate::host::Host;
+
+    thread_local! {
+        pub(super) static NOW: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    }
+
+    pub(crate) fn two_tiles(host: &Host) -> (Arc<Sparse>, Span, Span) {
+        assert!(registry().buffers.is_empty(), "run the hardware test in isolation");
+        let buffer = Sparse::new(2 * TILE, TILE, D3D12_RESOURCE_STATE_COMMON, Class::Geometry)
+            .expect("reserved geometry needs tiled resources tier 2");
+        // Seed the two pending chunks from a 4 MiB heap instead of opening
+        // the normal 64/128 MiB geometry pool for this tiny fixture.
+        {
+            let mut r = registry();
+            for c in 0..2 {
+                let tiles = crate::heaps::tiles(
+                    &host.device,
+                    crate::heaps::Kind::CardTilesFixed,
+                    Class::Geometry.pool(),
+                    TILE,
+                )
+                .expect("back one geometry tile");
+                r.buffers.get_mut(&buffer.id).unwrap().chunks.insert(
+                    c,
+                    Chunk { users: 0, tiles, mapped: false, idle_at: None },
+                );
+                r.to_map.insert((buffer.id, c));
+                HELD[Class::Geometry as usize].fetch_add(TILE, Ordering::Relaxed);
+            }
+        }
+        let first = buffer.span(0, TILE).unwrap();
+        let second = buffer.span(TILE, TILE).unwrap();
+        send(host);
+        (buffer, first, second)
+    }
+
+    pub(crate) fn unmap_first(host: &Host, buffer: &Sparse, first: Span) {
+        drop(first);
+        let deadline = NEXT_IDLE_US.load(Ordering::Acquire);
+        {
+            let r = registry();
+            assert!(!URGENT.load(Ordering::Acquire));
+            assert!(r.to_map.is_empty() && r.dead.is_empty());
+            assert_eq!(r.idle.len(), 1);
+            let (at, id, chunk) = r.idle[0];
+            assert_eq!((id, chunk), (buffer.id, 0));
+            assert_eq!(deadline, at + IDLE_US);
+        }
+        // Inject only the next non-urgent send's clock sample on this thread.
+        NOW.set(Some(deadline));
+        send(host);
+        assert_eq!(NOW.take(), None, "missed the idle-only path");
+        let r = registry();
+        let entry = &r.buffers[&buffer.id];
+        assert!(!entry.dead && r.idle.is_empty());
+        assert_eq!(entry.chunks.len(), 1);
+        assert!(entry.chunks[&1].mapped && entry.chunks[&1].users == 1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{TileRun, coalesce_runs};
@@ -716,8 +731,8 @@ mod tests {
             TileRun { tile: 64, tiles: 16, heap_tile: None },
         ]);
         assert_eq!(
-            null_runs.as_slice(),
-            &[
+            null_runs,
+            vec![
                 TileRun { tile: 0, tiles: 32, heap_tile: None },
                 TileRun { tile: 48, tiles: 32, heap_tile: None },
             ]
@@ -731,8 +746,8 @@ mod tests {
             TileRun { tile: 48, tiles: 16, heap_tile: Some(216) },
         ]);
         assert_eq!(
-            mapped_runs.as_slice(),
-            &[
+            mapped_runs,
+            vec![
                 TileRun { tile: 0, tiles: 32, heap_tile: Some(100) },
                 TileRun { tile: 32, tiles: 32, heap_tile: Some(200) },
             ]
