@@ -562,6 +562,7 @@ impl Pending {
                 forget_described();
                 let (made, passed) = super::blobs::unless_on_disk(warming, host);
                 let name = super::blobs::take_last_name();
+                note_host_name(name.as_deref());
                 let checked = match (decision, expected.as_deref()) {
                     (super::manifest::Warm::Verify, Some(expected)) => {
                         super::manifest::verified(&self.key, expected, name.as_deref())
@@ -775,6 +776,30 @@ impl Pending {
             .collect();
         named.join(", ")
     }
+}
+
+/// `LARP_CPU_DEDUP_STATS=1` (off): counts how many described title pipelines had a host description
+/// (blob name) already seen this run, i.e. how many host pipelines a name-keyed share could save
+/// (`.cpu.csv` columns `pso_names`, `pso_dups`). Counting only, nothing is shared.
+static PSO_NAMES: AtomicU64 = AtomicU64::new(0);
+static PSO_DUPS: AtomicU64 = AtomicU64::new(0);
+
+fn note_host_name(name: Option<&str>) {
+    static SEEN: OnceLock<Option<Mutex<HashSet<String>>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(|| {
+        std::env::var("LARP_CPU_DEDUP_STATS").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true")).then(Default::default)
+    });
+    let (Some(seen), Some(name)) = (seen, name) else { return };
+    if seen.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_owned()) {
+        PSO_NAMES.fetch_add(1, Ordering::Relaxed);
+    } else {
+        PSO_DUPS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// (distinct host descriptions, repeats) seen so far; (0, 0) unless `LARP_CPU_DEDUP_STATS=1`.
+pub(crate) fn host_name_stats() -> (u64, u64) {
+    (PSO_NAMES.load(Ordering::Relaxed), PSO_DUPS.load(Ordering::Relaxed))
 }
 
 /// What identifies a title pipeline across runs: its shaders, by stage and

@@ -243,3 +243,4 @@ reflex_ms, present_ms, draws, making, tr_threads, tr_busy_ms, tr_lists, tr_load`
 | C4 | `LARP_LAZY_PIPELINES=1` (existing switch) | Cold start with and without | Queue size in the `queued=` line drops from 84058 to about the drawn history; the title menu is reached sooner; watch for first-use stalls (`pipeline: stall on draw/dispatch`) |
 | C5 | `LARP_THIN_THREADS` sweep | 8, 12 (default from the topology plan), 16 | The value after which `tr_load` is below 0.5 and `thin_wait_ms` stops falling is the right one; more only adds contention |
 | C6 | Allocation / lookup evidence | After C0, if `prep_ms` dominates, a 60 s ETW CPU sampling trace of the title thread (WPR "CPU usage"), top 20 functions | Names the functions for plan items 4-6; send the table |
+| C7 | PSO dedup size | `LARP_CPU_DEDUP_STATS=1` with `LARP_BENCH_LOG`, one normal run | last row's `pso_dups / (pso_names + pso_dups)`: large = build the name-keyed share (plan §9); small = skip |

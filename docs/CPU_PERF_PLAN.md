@@ -205,3 +205,16 @@ Next, in order: (1) `prepare` makes the real drawn-history pipelines and blobs (
 deques with stealing in `list/thin.rs` behind `LARP_CPU_STEAL=1`, event-driven submit wait; (3) lookup
 cache and arena in `host.rs` prepare after `.cpu.csv` evidence (C0); (4) `Plan.compile/storage` for
 pipeline, dstorage and mip workers.
+
+## 9. PSO dedup by key (handed over by upstream-rewrite)
+
+Read from `pipeline/make.rs`: title pipelines with equal keys already share one `Pending` (`SHARED`,
+key = blake3 of stage/container hashes plus all graphics state). What is not shared: different
+title keys whose *host* description is identical (state the host ignores, replacement shaders with
+the same bytes: the log shows distinct hashes with equal blake3). Their blob name is equal, so a
+blob-only warm is already skipped for the second (`blobs::unless_on_disk`), but a *kept* (drawn)
+pipeline makes its own host PSO again from the blob. A name-keyed share would save that host PSO
+and its load. How many it saves is unknown: `LARP_CPU_DEDUP_STATS=1` (counting only) adds
+`pso_names` and `pso_dups` to `.cpu.csv`. If `pso_dups` is a large fraction of the drawn set,
+build the share (a `HashMap<name, Arc<HostPipeline>>` consulted in `Pending::make`, dropped with
+the last user); otherwise leave it. Checklist item C7.
