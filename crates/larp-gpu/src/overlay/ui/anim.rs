@@ -11,10 +11,12 @@ pub(crate) const MAX_STEP: f32 = 0.05;
 /// The easing curves the menu uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ease {
+    #[allow(dead_code)]
     Linear,
     /// Quick start, soft landing: the default for movement.
     OutCubic,
     /// Slow-fast-slow: for things that cross the panel.
+    #[allow(dead_code)]
     InOutCubic,
     /// A little overshoot, for knobs and pills that land.
     OutBack,
@@ -96,6 +98,7 @@ impl Tween {
         Self { from: v, to: v, start: 0.0, dur: 0.0, ease: Ease::OutCubic }
     }
 
+    #[cfg(test)]
     pub(crate) fn target(&self) -> f32 {
         self.to
     }

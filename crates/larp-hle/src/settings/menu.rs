@@ -1,21 +1,33 @@
 //! The settings menu over the game: toggled with F10, driven by a pad's
 //! d-pad or left stick, A and B and the shoulders, or by the keyboard's
-//! arrows, Enter, Escape, Tab and the page keys (`crate::modules::gameinput`
-//! gives the buttons held at each of its polls). While it is open, and
-//! until everything is let go after it closes, the title is given no pad
-//! or keyboard input. Drawn by `larp_gpu::overlay`.
+//! arrows, Enter, Escape, Tab, the page keys and typing (a search), or by the
+//! mouse (`pointer`). `crate::modules::gameinput` gives the buttons held at
+//! each of its polls. While it is open, and until everything is let go after
+//! it closes, the title is given no pad or keyboard input.
+//!
+//! This is the menu's logic only. It describes the window as a
+//! [`larp_gpu::overlay::ui::Scene`] (`scene`) and the renderer there draws it,
+//! at a fixed size, and animates what changes.
 
+mod entries;
 mod fov;
+mod pointer;
+mod scene;
 
+use std::cell::Cell;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 use larp_game::settings::{Target, When};
-use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
+use larp_gpu::overlay;
+use larp_gpu::overlay::ui::ToastKind;
 
 use crate::modules::gameinput::mnk;
 use crate::vehicle::AutoCenterMode;
 
-use super::{Pick, QUEUED, State, file, save_choice, state};
+use self::entries::{Entry, Kind, SEARCH_PAGE, entries, kind_of, section_of, selectable, step_cursor, toggle_pick};
+use super::{Opt, Pick, QUEUED, State, save_choice, state};
 
 /// The menu's actions, as bits of what is held.
 pub const UP: u32 = 1;
@@ -34,25 +46,30 @@ const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 /// A direction held repeats after this, then this often.
 const REPEAT_AFTER: Duration = Duration::from_millis(350);
 const REPEAT_EVERY: Duration = Duration::from_millis(90);
-/// The live strip is drawn anew this often while the menu is open.
+/// The live figures are handed to the window anew this often.
 const REFRESH_EVERY: Duration = Duration::from_millis(500);
+/// A value changed with Left and Right is saved when it has rested this long.
+const SETTLE: Duration = Duration::from_millis(450);
+/// Samples of the frame-rate graph.
+const HISTORY: usize = 90;
+/// Rows the page keys move the cursor by.
+const PAGE_STEP: usize = 8;
 
-const COLUMNS: u16 = 76;
-/// Options shown at once; the list scrolls past them.
-const VISIBLE: usize = 14;
-const LABEL_AT: u16 = 2;
-const VALUE_AT: u16 = 34;
-const WHEN_AT: u16 = 60;
-/// Rows of the selected option's description.
-const ABOUT_ROWS: usize = 2;
-/// Rows of when its change takes effect.
-const EFFECT_ROWS: usize = 2;
+/// Wheel movement since the last poll, in 1/120 notches (see [`wheel`]).
+static WHEEL: AtomicI32 = AtomicI32::new(0);
+
+/// The mouse wheel turned by `delta` (a WM_MOUSEWHEEL's, 120 a notch, up
+/// positive) while the menu is open: the list scrolls at the next poll.
+pub fn wheel(delta: i32) {
+    WHEEL.fetch_add(delta, Ordering::AcqRel);
+}
 
 /// The tabs, in page order: settings by category, then the controls.
-const PAGE_NAMES: [&str; PAGE_COUNT] = ["Display", "Upscale", "Light", "World", "FX", "Presets", "Controls", "Keybinds"];
-/// One line under the tab bar for each tab.
+const PAGE_NAMES: [&str; PAGE_COUNT] =
+    ["Display", "Upscale", "Light", "World", "Effects", "Presets", "Controller", "Keyboard", "Performance", "Info"];
+/// One line under the title of each page.
 const PAGE_ABOUT: [&str; PAGE_COUNT] = [
-    "Resolution, window, frame rate and view.",
+    "Resolution, window, frame rate, view and the menu itself.",
     "Upscaling, frame generation and latency.",
     "Shadows, ray tracing, lighting and reflections.",
     "Draw distance, crowds, textures and water.",
@@ -60,11 +77,16 @@ const PAGE_ABOUT: [&str; PAGE_COUNT] = [
     "One-step setups; pick one to see what it changes.",
     "Mouse, driving and prompt settings.",
     "Rebind any key or mouse button; changes apply at once.",
+    "Live frame rate and memory, and the settings that move them most.",
+    "Files, hotkeys and how to use this menu.",
 ];
 const PRESETS_PAGE: usize = 5;
 const CONTROLS_PAGE: usize = 6;
 const KEYBINDS_PAGE: usize = 7;
-const PAGE_COUNT: usize = 8;
+const PERF_PAGE: usize = 8;
+const INFO_PAGE: usize = 9;
+const PAGE_COUNT: usize = 10;
+
 
 /// A ready-made set of choices, by the settings' keys and choice texts.
 /// Keys or texts a build does not have are left out when it is applied.
@@ -155,7 +177,7 @@ fn preset_changes(s: &State, preset: &Preset) -> Vec<(usize, usize, String)> {
 pub(super) fn category(key: &str) -> usize {
     match key {
         "resolution" | "display_mode" | "hdr" | "frame_rate" | "desired_fps" | "sync_interval"
-        | "panel_scale" | "gamma" | "scaling_mode" | "first_person" | "first_person_fov" | "map_msaa"
+        | "panel_scale" | "skip_intro" | "menu_animations" | "menu_scale" | "menu_opacity" | "gamma" | "scaling_mode" | "first_person" | "first_person_fov" | "map_msaa"
         | "graphics_quality_preset" | "async_compute_enabled" | "transfer_queues_enabled" => 0,
         "ray_reconstruction" | "frame_generation" | "frame_generator" | "reflex" | "frame_warp" | "taa"
         | "sharpen_intensity" | "vrs_enabled" | "manual_mip_bias" => 1,
@@ -180,7 +202,7 @@ const AIM_SENS_STEPS: &[f32] = &[
 const CONTEXT_SENS_STEPS: &[f32] = &[0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 const STICK_SENS_STEPS: &[f32] = &[0.045, 0.075, 0.100, 0.135, 0.175, 0.220, 0.280, 0.350];
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum ControlRow {
     AimSensitivity,
     StickSensitivity,
@@ -259,14 +281,15 @@ struct Rebind {
 pub(super) struct Menu {
     open: bool,
     page: usize,
-    /// Per page: the option the cursor is on and the first one shown.
-    cursor: [usize; PAGE_COUNT],
-    top: [usize; PAGE_COUNT],
-    /// While a value is being chosen: its index in the option's picks
-    /// (0 the default on settings pages).
+    /// Per page (and the search results last): the entry the cursor is on.
+    cursor: [usize; PAGE_COUNT + 1],
+    /// A value being chosen: its index in the option's picks (0 the default
+    /// on settings pages), the entry it is for, whether it is picked from a
+    /// popup (else it is saved once `settle` has passed or Enter is pressed).
     edit: Option<usize>,
-    /// Present only while the FOV row is visible in the Picture panel.
-    slider: Option<fov::Slider>,
+    edit_on: Option<Entry>,
+    popup: bool,
+    settle: Option<Instant>,
     /// While listening for a key or Mouse1..Mouse5 click to rebind.
     rebind: Option<Rebind>,
     /// Swallow keys until all keys are released after a rebind finishes.
@@ -277,10 +300,25 @@ pub(super) struct Menu {
     repeat: Option<(u32, Instant)>,
     /// Closed, and the title gets nothing until all is let go.
     swallow: bool,
-    /// A line for the next panel (status / feedback note).
+    /// A line to tell the player: shown as a notice at the next draw.
     note: Option<String>,
-    /// When the panel was last drawn: the live strip is drawn anew twice a second.
+    /// When the window was last given its live figures.
     refreshed: Option<Instant>,
+    /// The search: what is typed, and whether the field has the keys.
+    search: String,
+    search_focus: bool,
+    /// Folded sections, by page and title.
+    collapsed: Vec<(usize, &'static str)>,
+    /// Set while a list is made with every section open (for counting).
+    unfold: Cell<bool>,
+    /// Shown frames a second, sampled each refresh.
+    history: VecDeque<f32>,
+    /// The keyboard keys held at the last poll.
+    vks: Vec<u8>,
+    /// The notice on view: its number, text and kind.
+    toast: Option<(u64, String, ToastKind)>,
+    toast_seq: u64,
+    pointer: pointer::Pointer,
 }
 
 /// The options of settings page `page`, by index into the state's: not one given
@@ -320,14 +358,42 @@ fn step_choice(def: &larp_game::settings::Setting, from: usize, step: usize, n: 
     at
 }
 
+/// The page whose list is on view: the search's while something is typed.
+fn view_page(s: &State) -> usize {
+    if s.menu.search.trim().is_empty() { s.menu.page } else { SEARCH_PAGE }
+}
+
+/// The page on view, its list and the cursor settled on a selectable entry.
+fn view(s: &State) -> (usize, Vec<Entry>, usize) {
+    let page = view_page(s);
+    let list = entries(s, page);
+    let mut at = s.menu.cursor[page].min(list.len().saturating_sub(1));
+    if !selectable(&list, at) {
+        at = step_cursor(&list, at, 1);
+    }
+    (page, list, at)
+}
+
+/// Puts the cursor on option `key` (on its page), for tests elsewhere.
+#[cfg(test)]
+pub(super) fn focus(s: &mut State, key: &str) {
+    let Some(o) = s.opts.iter().position(|o| o.def.key == key) else { return };
+    let page = if s.opts.iter().any(|o| category(o.def.key) == s.menu.page && !o.def.at_launch()) && category(key) == s.menu.page { s.menu.page } else { category(key) };
+    s.menu.page = page;
+    if let Some(at) = entries(s, page).iter().position(|e| *e == Entry::Opt(o)) {
+        s.menu.cursor[page] = at;
+    }
+}
+
 /// The menu's share of a poll of the input (without raw keyboard keys).
 pub fn input(held: u32, anything: bool) -> bool {
     input_with_keys(held, anything, &[])
 }
 
 /// The menu's share of a poll of the input: `held` actions, `anything` pressed,
-/// and `raw_vks` (currently held keyboard virtual keys for live key rebinding).
-/// Returns true if the title is to get no input from this poll.
+/// and `raw_vks` (currently held keyboard virtual keys for live key rebinding
+/// and typing in the search). Returns true if the title is to get no input
+/// from this poll.
 pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
     let mut guard = state();
     let Some(s) = guard.as_mut() else {
@@ -407,6 +473,8 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
 
     let pressed = held & !s.menu.held;
     s.menu.held = held;
+    let fresh: Vec<u8> = raw_vks.iter().copied().filter(|vk| !s.menu.vks.contains(vk)).collect();
+    s.menu.vks = raw_vks.to_vec();
     if pressed & FIRST_PERSON != 0
         && let Some(o) = s.opts.iter().position(|o| o.def.target == Target::FirstPerson)
     {
@@ -421,6 +489,7 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
         } else {
             s.menu.open = true;
             s.menu.swallow = false;
+            s.menu.pointer = pointer::Pointer::default();
             show(s);
         }
         return true;
@@ -434,6 +503,10 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
     }
     let now = Instant::now();
     let mut act = pressed;
+    // The page keys move the cursor a page; Tab and the shoulders change page.
+    if fresh.iter().any(|vk| matches!(vk, 0x21 | 0x22)) {
+        act &= !(PREV_PAGE | NEXT_PAGE);
+    }
     match s.menu.repeat {
         _ if pressed & DIRECTIONS != 0 => {
             let d = pressed & DIRECTIONS;
@@ -446,29 +519,408 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
         }
         _ => {}
     }
+    let mut changed = pointer::poll(s);
+    changed |= typed(s, &fresh);
     if act != 0 {
         act_on(s, act);
-        if s.menu.open {
+        changed = true;
+    }
+    if s.menu.open {
+        changed |= settle(s, now);
+        if changed || s.menu.refreshed.is_none_or(|t| t.elapsed() >= REFRESH_EVERY) {
             show(s);
         }
-    } else if fov::mouse(s) || s.menu.refreshed.is_none_or(|t| t.elapsed() >= REFRESH_EVERY) {
-        show(s);
     }
     true
 }
 
 fn close(s: &mut State) {
-    fov::cancel(s);
-    s.menu.slider = None;
+    cancel_edit(s);
     mnk::set_capturing_rebind(false);
     s.menu.open = false;
-    s.menu.edit = None;
     s.menu.rebind = None;
     s.menu.rebind_swallow = false;
     s.menu.repeat = None;
     s.menu.note = None;
+    s.menu.search_focus = false;
+    s.menu.pointer = pointer::Pointer::default();
     s.menu.swallow = true;
-    overlay::hide();
+    overlay::ui::close();
+}
+
+/// Hands the window its scene as the menu stands.
+fn show(s: &mut State) {
+    // A tab with nothing on it (a build or host that leaves its options
+    // out) is skipped: the menu opens on the first tab that has some.
+    if s.menu.page < PRESETS_PAGE && on_page(s, s.menu.page).is_empty() {
+        if let Some(first) = (0..PRESETS_PAGE).find(|&p| !on_page(s, p).is_empty()) {
+            s.menu.page = first;
+        }
+    }
+    if let Some(text) = s.menu.note.take() {
+        s.menu.toast_seq += 1;
+        let kind = scene::toast_kind(&text);
+        s.menu.toast = Some((s.menu.toast_seq, text, kind));
+    }
+    if s.menu.refreshed.is_none_or(|t| t.elapsed() >= REFRESH_EVERY) {
+        if let Some(fps) = overlay::perf::live().fps {
+            if s.menu.history.len() == HISTORY {
+                s.menu.history.pop_front();
+            }
+            s.menu.history.push_back(fps);
+        }
+    }
+    s.menu.refreshed = Some(Instant::now());
+    overlay::ui::set_scene(scene::build(s));
+}
+
+/// Keys typed: the search, the page keys, Home and End, Space.
+fn typed(s: &mut State, fresh: &[u8]) -> bool {
+    if fresh.is_empty() || s.menu.rebind.is_some() || (s.menu.edit.is_some() && s.menu.popup) {
+        return false;
+    }
+    let mut changed = false;
+    for &vk in fresh {
+        let letter = match vk {
+            0x41..=0x5A => Some((vk as char).to_ascii_lowercase()),
+            0x30..=0x39 => Some(vk as char),
+            0x60..=0x69 => Some((b'0' + (vk - 0x60)) as char),
+            0x20 | 0xBD | 0x6D if s.menu.search_focus => Some(if vk == 0x20 { ' ' } else { '-' }),
+            _ => None,
+        };
+        if let Some(c) = letter {
+            flush(s);
+            s.menu.search.push(c);
+            s.menu.search_focus = true;
+            s.menu.cursor[SEARCH_PAGE] = 0;
+            changed = true;
+            continue;
+        }
+        match vk {
+            0x08 if s.menu.search_focus || !s.menu.search.is_empty() => {
+                s.menu.search.pop();
+                s.menu.search_focus = true;
+                s.menu.cursor[SEARCH_PAGE] = 0;
+                changed = true;
+            }
+            0xBF if !s.menu.search_focus => {
+                flush(s);
+                s.menu.search_focus = true;
+                changed = true;
+            }
+            0x20 => {
+                let (page, list, at) = view(s);
+                if let Some(name) = section_of(&list, at) {
+                    flush(s);
+                    toggle_fold(s, page, name);
+                    changed = true;
+                }
+            }
+            0x21 | 0x22 | 0x23 | 0x24 => {
+                flush(s);
+                let (page, list, at) = view(s);
+                let to = match vk {
+                    0x21 => walk(&list, at, false, PAGE_STEP),
+                    0x22 => walk(&list, at, true, PAGE_STEP),
+                    0x24 => (0..list.len()).find(|&i| selectable(&list, i)).unwrap_or(at),
+                    _ => (0..list.len()).rev().find(|&i| selectable(&list, i)).unwrap_or(at),
+                };
+                s.menu.cursor[page] = to;
+                changed = true;
+            }
+            _ => {}
+        }
+    }
+    changed
+}
+
+/// `at` moved `n` selectable entries down or up, stopping at the end.
+fn walk(list: &[Entry], mut at: usize, down: bool, n: usize) -> usize {
+    for _ in 0..n {
+        let next = if down { (at + 1..list.len()).find(|&i| selectable(list, i)) } else { (0..at).rev().find(|&i| selectable(list, i)) };
+        match next {
+            Some(i) => at = i,
+            None => break,
+        }
+    }
+    at
+}
+
+/// A value changed with Left and Right is saved once it has rested.
+fn settle(s: &mut State, now: Instant) -> bool {
+    if s.menu.popup || s.menu.settle.is_none_or(|t| now < t) {
+        return false;
+    }
+    commit_edit(s);
+    true
+}
+
+/// Saves a value still being changed, before something else is done.
+fn flush(s: &mut State) {
+    if s.menu.edit.is_some() && !s.menu.popup {
+        commit_edit(s);
+    }
+}
+
+/// Saves the value being chosen, for the entry it was begun on.
+fn commit_edit(s: &mut State) {
+    let (edit, on) = (s.menu.edit.take(), s.menu.edit_on.take());
+    s.menu.settle = None;
+    s.menu.popup = false;
+    let (Some(e), Some(on)) = (edit, on) else { return };
+    match on {
+        Entry::Opt(o) => {
+            let def = s.opts[o].def;
+            if hidden(def, e) {
+                fov::cancel_preview(s, o);
+            } else {
+                change(s, o, pick(e));
+            }
+        }
+        Entry::Ctl(row) => apply_control_choice(s, row, e),
+        _ => {}
+    }
+}
+
+/// Drops the value being chosen, taking back what a preview showed.
+fn cancel_edit(s: &mut State) {
+    if let (Some(_), Some(Entry::Opt(o))) = (s.menu.edit, s.menu.edit_on) {
+        fov::cancel_preview(s, o);
+    }
+    s.menu.edit = None;
+    s.menu.edit_on = None;
+    s.menu.popup = false;
+    s.menu.settle = None;
+}
+
+/// Starts choosing `to` for `entry` with Left and Right (or the mouse).
+fn begin_edit(s: &mut State, entry: Entry, to: usize, popup: bool) {
+    s.menu.edit = Some(to);
+    s.menu.edit_on = Some(entry);
+    s.menu.popup = popup;
+    s.menu.settle = (!popup).then(|| Instant::now() + SETTLE);
+    if let Entry::Opt(o) = entry {
+        fov::preview(s, o, to);
+    }
+}
+
+fn go_page(s: &mut State, page: usize) {
+    cancel_edit(s);
+    s.menu.search.clear();
+    s.menu.search_focus = false;
+    s.menu.page = page % PAGE_COUNT;
+}
+
+/// Opens or folds the section `name` of `page`, leaving the cursor on its title.
+fn toggle_fold(s: &mut State, page: usize, name: &'static str) {
+    if page == SEARCH_PAGE {
+        return;
+    }
+    match s.menu.collapsed.iter().position(|(p, n)| *p == page && *n == name) {
+        Some(i) => {
+            s.menu.collapsed.remove(i);
+        }
+        None => s.menu.collapsed.push((page, name)),
+    }
+    if let Some(i) = entries(s, page).iter().position(|e| *e == Entry::Header(name)) {
+        s.menu.cursor[page] = i;
+    }
+}
+
+/// What a Left or Right does to `entry`: `dir` is 1 or -1.
+fn adjust(s: &mut State, entry: Entry, dir: i32) {
+    let pending = s.menu.edit.filter(|_| s.menu.edit_on == Some(entry));
+    match entry {
+        Entry::Opt(o) => {
+            let (def, fixed) = (s.opts[o].def, s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()));
+            if let Some(var) = fixed {
+                s.menu.note = Some(format!("Fixed by {var} in the environment: not changed here."));
+                return;
+            }
+            let n = def.choices.len() + 1;
+            let cur = pending.unwrap_or_else(|| index(s.opts[o].wanted));
+            match kind_of(def) {
+                Kind::Toggle => {
+                    let on = entries::is_on(&s.opts[o], s.opts[o].wanted);
+                    if on != (dir > 0) {
+                        change(s, o, toggle_pick(def, dir > 0));
+                    }
+                }
+                Kind::Choice => begin_edit(s, entry, step_choice(def, cur, if dir > 0 { 1 } else { n - 1 }, n), false),
+                _ => begin_edit(s, entry, (cur as i32 + dir).clamp(0, n as i32 - 1) as usize, false),
+            }
+        }
+        Entry::Ctl(row) => {
+            let n = control_choice_count(row);
+            if n == 0 {
+                return;
+            }
+            let cur = pending.unwrap_or_else(|| control_current_idx(row));
+            match entries::control_kind(row) {
+                Some(Kind::Toggle) => {
+                    if (cur != 0) != (dir > 0) {
+                        apply_control_choice(s, row, usize::from(dir > 0));
+                    }
+                }
+                _ => begin_edit(s, entry, (cur as i32 + dir).clamp(0, n as i32 - 1) as usize, false),
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What Enter does to `entry` when no value is being chosen.
+fn activate(s: &mut State, page: usize, entry: Entry) {
+    match entry {
+        Entry::Header(name) => toggle_fold(s, page, name),
+        Entry::Opt(o) => {
+            let def = s.opts[o].def;
+            if let Some(var) = def.env.filter(|_| s.opts[o].env.is_some()) {
+                s.menu.note = Some(format!("Fixed by {var} in the environment: not changed here."));
+                return;
+            }
+            let current = index(s.opts[o].wanted);
+            match kind_of(def) {
+                Kind::Toggle => {
+                    let on = entries::is_on(&s.opts[o], s.opts[o].wanted);
+                    change(s, o, toggle_pick(def, !on));
+                }
+                Kind::Segmented => change(s, o, pick(step_choice(def, current, 1, def.choices.len() + 1))),
+                Kind::Slider => {}
+                Kind::Choice => {
+                    // A saved Native may have come from a different profile.
+                    // Open on the effective choice without overwriting the file.
+                    let at = if hidden(def, current) {
+                        index(def.choices.iter().position(|c| c.text == "quality"))
+                    } else {
+                        current
+                    };
+                    begin_edit(s, entry, at, true);
+                }
+            }
+        }
+        Entry::Ctl(row) => {
+            if !mnk::enabled() {
+                s.menu.note = Some("Mouse & Keyboard inactive (check Enabled=1 or bindings.ini syntax).".to_owned());
+                return;
+            }
+            match row {
+                ControlRow::Bind(i) => s.menu.rebind = Some(Rebind { control_idx: i, wait_release: true }),
+                ControlRow::ResetDefaults => {
+                    s.menu.note = Some(match mnk::reset_defaults() {
+                        Ok(p) => format!("Reset controls to defaults ({}).", p.file_name().and_then(|n| n.to_str()).unwrap_or("bindings.ini")),
+                        Err(e) => format!("Could not reset bindings.ini ({e})."),
+                    });
+                }
+                _ => {
+                    let n = control_choice_count(row);
+                    match entries::control_kind(row) {
+                        Some(Kind::Toggle) => apply_control_choice(s, row, usize::from(control_current_idx(row) == 0)),
+                        Some(Kind::Segmented) if n > 0 => apply_control_choice(s, row, (control_current_idx(row) + 1) % n),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Entry::Preset(i) => apply_preset(s, i),
+        Entry::Info(_) => {}
+    }
+}
+
+fn apply_preset(s: &mut State, i: usize) {
+    let preset = &PRESETS[i];
+    let changes = preset_changes(s, preset);
+    let n = changes.len();
+    for (o, choice, _) in changes {
+        change(s, o, Some(choice));
+    }
+    s.menu.note = Some(if n == 0 {
+        format!("{} was already set.", preset.name)
+    } else {
+        format!("Applied {}: {n} settings changed.", preset.name)
+    });
+}
+
+/// One step of the menu: the actions `act` newly pressed (or repeating).
+fn act_on(s: &mut State, act: u32) {
+    // A value being picked from a popup takes the keys.
+    if let (Some(e), Some(on), true) = (s.menu.edit, s.menu.edit_on, s.menu.popup) {
+        let Entry::Opt(o) = on else {
+            cancel_edit(s);
+            return;
+        };
+        let def = s.opts[o].def;
+        let n = def.choices.len() + 1;
+        if act & (UP | LEFT) != 0 {
+            s.menu.edit = Some(step_choice(def, e, n - 1, n));
+        } else if act & (DOWN | RIGHT) != 0 {
+            s.menu.edit = Some(step_choice(def, e, 1, n));
+        } else if act & CONFIRM != 0 {
+            commit_edit(s);
+        } else if act & BACK != 0 {
+            cancel_edit(s);
+        }
+        return;
+    }
+    // A value being changed in place: Left and Right go on, Enter saves, Esc
+    // takes it back, anything else saves it first.
+    if s.menu.edit.is_some() {
+        if act & BACK != 0 {
+            cancel_edit(s);
+            return;
+        }
+        if act & CONFIRM != 0 {
+            commit_edit(s);
+            return;
+        }
+        if act & (LEFT | RIGHT) != 0 {
+            if let Some(entry) = s.menu.edit_on {
+                adjust(s, entry, if act & RIGHT != 0 { 1 } else { -1 });
+            }
+            return;
+        }
+        commit_edit(s);
+    }
+
+    let (page, list, at) = view(s);
+    let entry = list.get(at).copied();
+    if s.menu.search_focus {
+        if act & BACK != 0 {
+            s.menu.search.clear();
+            s.menu.search_focus = false;
+        } else if act & CONFIRM != 0 {
+            s.menu.search_focus = false;
+        } else if act & (UP | DOWN) != 0 {
+            s.menu.cursor[page] = step_cursor(&list, at, if act & UP != 0 { -1 } else { 1 });
+        } else if act & (PREV_PAGE | NEXT_PAGE) != 0 {
+            let to = if act & PREV_PAGE != 0 { s.menu.page + PAGE_COUNT - 1 } else { s.menu.page + 1 };
+            go_page(s, to);
+        }
+        return;
+    }
+    if act & UP != 0 {
+        s.menu.cursor[page] = step_cursor(&list, at, -1);
+    } else if act & DOWN != 0 {
+        s.menu.cursor[page] = step_cursor(&list, at, 1);
+    } else if act & PREV_PAGE != 0 {
+        go_page(s, s.menu.page + PAGE_COUNT - 1);
+    } else if act & NEXT_PAGE != 0 {
+        go_page(s, s.menu.page + 1);
+    } else if act & (LEFT | RIGHT) != 0 {
+        if let Some(entry) = entry {
+            adjust(s, entry, if act & RIGHT != 0 { 1 } else { -1 });
+        }
+    } else if act & CONFIRM != 0 {
+        if let Some(entry) = entry {
+            activate(s, page, entry);
+        }
+    } else if act & BACK != 0 {
+        if s.menu.search.is_empty() {
+            close(s);
+        } else {
+            s.menu.search.clear();
+        }
+    }
 }
 
 fn control_choice_count(row: ControlRow) -> usize {
@@ -642,147 +1094,6 @@ fn apply_control_choice(s: &mut State, row: ControlRow, idx: usize) {
     });
 }
 
-fn act_on_controls(s: &mut State, act: u32) {
-    let page = s.menu.page;
-    let list = control_rows(page);
-    let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
-    let Some(&row) = list.get(at) else { return };
-    s.menu.note = None;
-
-    if let Some(e) = s.menu.edit {
-        let n = control_choice_count(row).max(1);
-        if act & (UP | LEFT) != 0 {
-            s.menu.edit = Some((e + n - 1) % n);
-        } else if act & (DOWN | RIGHT) != 0 {
-            s.menu.edit = Some((e + 1) % n);
-        } else if act & CONFIRM != 0 {
-            s.menu.edit = None;
-            apply_control_choice(s, row, e);
-        } else if act & BACK != 0 {
-            s.menu.edit = None;
-        }
-        return;
-    }
-
-    if act & UP != 0 {
-        s.menu.cursor[page] = (at + list.len() - 1) % list.len();
-    } else if act & DOWN != 0 {
-        s.menu.cursor[page] = (at + 1) % list.len();
-    } else if act & (LEFT | PREV_PAGE) != 0 {
-        s.menu.page = (s.menu.page + PAGE_COUNT - 1) % PAGE_COUNT;
-    } else if act & (RIGHT | NEXT_PAGE) != 0 {
-        s.menu.page = (s.menu.page + 1) % PAGE_COUNT;
-    } else if act & CONFIRM != 0 {
-        if !mnk::enabled() {
-            s.menu.note = Some("Mouse & Keyboard inactive (check Enabled=1 or bindings.ini syntax).".to_owned());
-            return;
-        }
-        match row {
-            ControlRow::Bind(i) => {
-                s.menu.rebind = Some(Rebind { control_idx: i, wait_release: true });
-                return;
-            }
-            ControlRow::ResetDefaults => {
-                s.menu.note = Some(match mnk::reset_defaults() {
-                    Ok(p) => format!(
-                        "Reset controls to defaults ({}).",
-                        p.file_name().and_then(|n| n.to_str()).unwrap_or("bindings.ini")
-                    ),
-                    Err(e) => format!("Could not reset bindings.ini ({e})."),
-                });
-            }
-            _ => s.menu.edit = Some(control_current_idx(row)),
-        }
-    } else if act & BACK != 0 {
-        close(s);
-        return;
-    }
-
-    let at = s.menu.cursor[page];
-    let top = &mut s.menu.top[page];
-    if at < *top {
-        *top = at;
-    } else if at >= *top + VISIBLE {
-        *top = at + 1 - VISIBLE;
-    }
-}
-
-fn act_on(s: &mut State, act: u32) {
-    let page = s.menu.page;
-    if page == CONTROLS_PAGE || page == KEYBINDS_PAGE {
-        act_on_controls(s, act);
-        return;
-    }
-    if page == PRESETS_PAGE {
-        act_on_presets(s, act);
-        return;
-    }
-    let list = on_page(s, page);
-    let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
-    let Some(&o) = list.get(at) else { return };
-    s.menu.note = None;
-    if let Some(e) = s.menu.edit {
-        let def = s.opts[o].def;
-        if def.target == Target::FirstPersonFov {
-            fov::adjust(s, o, e, act);
-            return;
-        }
-        let n = def.choices.len() + 1;
-        if act & (UP | LEFT) != 0 {
-            s.menu.edit = Some(step_choice(def, e, n - 1, n));
-        } else if act & (DOWN | RIGHT) != 0 {
-            s.menu.edit = Some(step_choice(def, e, 1, n));
-        } else if act & CONFIRM != 0 {
-            s.menu.edit = None;
-            if !hidden(def, e) {
-                change(s, o, pick(e));
-            }
-        } else if act & BACK != 0 {
-            s.menu.edit = None;
-        }
-        return;
-    }
-    if act & UP != 0 {
-        s.menu.cursor[page] = (at + list.len() - 1) % list.len();
-    } else if act & DOWN != 0 {
-        s.menu.cursor[page] = (at + 1) % list.len();
-    } else if act & (LEFT | PREV_PAGE) != 0 {
-        s.menu.page = (page + PAGE_COUNT - 1) % PAGE_COUNT;
-    } else if act & (RIGHT | NEXT_PAGE) != 0 {
-        s.menu.page = (page + 1) % PAGE_COUNT;
-    } else if act & CONFIRM != 0 {
-        match s.opts[o].def.env.filter(|_| s.opts[o].env.is_some()) {
-            Some(var) => {
-                s.menu.note = Some(format!(
-                    "Fixed by {var} in the environment: not changed here."
-                ))
-            }
-            None => {
-                let opt = &s.opts[o];
-                let current = index(opt.wanted);
-                // A saved Native may have come from a different profile.
-                // Open on the effective choice without overwriting the file.
-                s.menu.edit = Some(if hidden(opt.def, current) {
-                    index(opt.def.choices.iter().position(|c| c.text == "quality"))
-                } else {
-                    current
-                });
-            }
-        }
-    } else if act & BACK != 0 {
-        close(s);
-        return;
-    }
-    let page = s.menu.page;
-    let at = s.menu.cursor[page];
-    let top = &mut s.menu.top[page];
-    if at < *top {
-        *top = at;
-    } else if at >= *top + VISIBLE {
-        *top = at + 1 - VISIBLE;
-    }
-}
-
 /// The file's value of option `o` becomes `to`: written to the file at
 /// once, and given to the title at once or at the next start.
 fn change(s: &mut State, o: usize, to: Pick) {
@@ -824,144 +1135,11 @@ fn change(s: &mut State, o: usize, to: Pick) {
         was,
         opt.text(to)
     );
-}
-
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for word in text.split_whitespace() {
-        let line = lines.last_mut().expect("one line at least");
-        if !line.is_empty() && line.len() + 1 + word.len() > width {
-            lines.push(word.to_owned());
-        } else {
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
-        }
-    }
-    lines
-}
-
-fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
-    Span { column, text: text.into(), tone }
-}
-
-fn row(band: Band, spans: Vec<Span>) -> Row {
-    Row { band, spans }
-}
-
-fn rule() -> Row {
-    row(Band::Rule, Vec::new())
-}
-
-fn when_text(when: When) -> (&'static str, Tone) {
-    match when {
-        When::Now => ("now", Tone::Now),
-        When::Reset => ("now, resets", Tone::Now),
-        When::Start(_) => ("next start", Tone::Later),
-    }
-}
-
-/// The strip under the tab bar: shown frames a second, card and PC memory,
-/// and a bar for the card's memory against its budget.
-fn live_rows() -> Vec<Row> {
-    let live = overlay::perf::live();
-    let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
-    let fps = live.fps.map_or_else(|| "-".to_owned(), |f| format!("{f:.0}"));
-    let mut spans = vec![span(2, format!("Frame rate\t{fps} fps"), Tone::Heading)];
-    match live.vram {
-        Some((used, budget)) if budget > 0 => {
-            let tone = if used * 10 >= budget * 9 { Tone::Fixed } else { Tone::Value };
-            spans.push(span(16, format!("Video memory\t{:.1} / {:.1} GB", gb(used), gb(budget)), tone));
-        }
-        _ => spans.push(span(16, "Video memory\t-", Tone::Dim)),
-    }
-    spans.push(span(36, format!("System memory\t{:.1} GB", gb(live.ram)), Tone::Text));
-    let mut rows = vec![row(Band::Stats, spans)];
-    if let Some((used, budget)) = live.vram.filter(|&(_, b)| b > 0) {
-        let share = ((used as f64 / budget as f64).clamp(0.0, 1.0) * 65535.0) as u16;
-        let colour = if used * 10 >= budget * 9 { [230, 130, 60] } else { [90, 200, 150] };
-        rows.push(row(Band::Meter { parts: vec![(share, colour)], mark: None, thick: 3 }, Vec::new()));
-    }
-    rows
-}
-
-fn show_presets(s: &mut State) {
-    let at = s.menu.cursor[PRESETS_PAGE].min(PRESETS.len() - 1);
-    let mut rows = vec![title_bar(PRESETS_PAGE)];
-    rows.extend(live_rows());
-    rows.push(row(Band::Plain, vec![span(1, PAGE_ABOUT[PRESETS_PAGE], Tone::Dim)]));
-    rows.push(rule());
-    for (i, preset) in PRESETS.iter().enumerate() {
-        let n = preset_changes(s, preset).len();
-        let band = if i == at { Band::Selected } else { Band::Plain };
-        let tone = if i == at { Tone::Heading } else { Tone::Text };
-        let (text, text_tone) = if n == 0 { ("already set".to_owned(), Tone::Now) } else { (format!("{n} changes"), Tone::Value) };
-        rows.push(row(band, vec![span(LABEL_AT, preset.name, tone), span(VALUE_AT, text, text_tone)]));
-    }
-    rows.push(rule());
-    for line in wrap(PRESETS[at].about, (COLUMNS - 2) as usize).into_iter().take(2) {
-        rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
-    }
-    let changes = preset_changes(s, &PRESETS[at]);
-    for (o, choice, was) in changes.iter().take(6) {
-        let def = s.opts[*o].def;
-        rows.push(row(
-            Band::Plain,
-            vec![
-                span(LABEL_AT, def.label, Tone::Dim),
-                span(VALUE_AT, format!("{was} > {}", def.choices[*choice].text), Tone::Later),
-            ],
-        ));
-    }
-    if changes.len() > 6 {
-        rows.push(row(Band::Plain, vec![span(LABEL_AT, format!("and {} more", changes.len() - 6), Tone::Dim)]));
-    }
-    if let Some(note) = s.menu.note.clone() {
-        rows.push(row(Band::Plain, vec![span(1, note, Tone::Later)]));
-    }
-    rows.push(rule());
-    rows.push(row(Band::Hints, vec![span(1, "Up/Down move   Left/Right tab   A/Enter apply   B/Esc close", Tone::Dim)]));
-    overlay::show(Panel { columns: COLUMNS, rows });
-}
-
-fn act_on_presets(s: &mut State, act: u32) {
-    let at = s.menu.cursor[PRESETS_PAGE].min(PRESETS.len() - 1);
-    s.menu.note = None;
-    if act & UP != 0 {
-        s.menu.cursor[PRESETS_PAGE] = (at + PRESETS.len() - 1) % PRESETS.len();
-    } else if act & DOWN != 0 {
-        s.menu.cursor[PRESETS_PAGE] = (at + 1) % PRESETS.len();
-    } else if act & (LEFT | PREV_PAGE) != 0 {
-        s.menu.page = (PRESETS_PAGE + PAGE_COUNT - 1) % PAGE_COUNT;
-    } else if act & (RIGHT | NEXT_PAGE) != 0 {
-        s.menu.page = (PRESETS_PAGE + 1) % PAGE_COUNT;
-    } else if act & CONFIRM != 0 {
-        let preset = &PRESETS[at];
-        let changes = preset_changes(s, preset);
-        let n = changes.len();
-        for (o, choice, _) in changes {
-            change(s, o, Some(choice));
-        }
-        s.menu.note = Some(if n == 0 {
-            format!("{} was already set.", preset.name)
-        } else {
-            format!("Applied {}: {n} settings changed.", preset.name)
-        });
-    } else if act & BACK != 0 {
-        close(s);
-    }
-}
-
-fn title_bar(page: usize) -> Row {
-    let mut title = vec![span(1, "Moonshine", Tone::Heading)];
-    let mut column = 12;
-    for (i, name) in PAGE_NAMES.iter().enumerate() {
-        let tone = if i == page { Tone::Value } else { Tone::Dim };
-        title.push(span(column, *name, tone));
-        column += name.len() as u16 + 2;
-    }
-    row(Band::Title, title)
+    let now = opt.text(to);
+    s.menu.note = Some(match opt.when(s.live) {
+        When::Start(_) => format!("{}: {now}. Takes effect at the next launch.", def.label),
+        _ => format!("{}: {now} (applied).", def.label),
+    });
 }
 
 fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'static str) {
@@ -1056,276 +1234,56 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
     }
 }
 
-fn show_controls(s: &State) {
-    let page = s.menu.page;
-    let list = control_rows(page);
-    let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
-    let top = s.menu.top[page];
-    let clashes = if page == KEYBINDS_PAGE { mnk::conflicts().len() } else { 0 };
-    let about = match clashes {
-        0 => PAGE_ABOUT[page].to_owned(),
-        1 => "1 key is bound to two actions at once; see the Conflict tag.".to_owned(),
-        n => format!("{n} keys are bound to two actions at once; see the Conflict tags."),
-    };
-    let mut rows = Vec::new();
-    rows.push(title_bar(page));
-    rows.push(row(
-        Band::Plain,
-        vec![
-            span(1, about, if clashes > 0 { Tone::Later } else { Tone::Dim }),
-            span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
-        ],
-    ));
-    rows.push(rule());
-
-    for slot in 0..VISIBLE {
-        let Some(&item) = list.get(top + slot) else {
-            rows.push(row(Band::Plain, Vec::new()));
-            continue;
-        };
-        let selected = top + slot == at;
-        let (label, value, when, _) = control_row_view(item);
-        let label_tone = if selected { Tone::Heading } else { Tone::Text };
-        let bind = if let ControlRow::Bind(i) = item { Some(i) } else { None };
-        let clash = bind.and_then(|i| mnk::conflict_for(mnk::CONTROLS[i].key));
-        let when = bind.map_or(when, |i| if clash.is_some() { "Conflict" } else { bind_group(mnk::CONTROLS[i].key) });
-        let when_tone = match when {
-            "Conflict" => Tone::Later,
-            _ if bind.is_some() => Tone::Chip,
-            "next start" => Tone::Later,
-            _ => Tone::Now,
-        };
-        let value_tone = if bind.is_some() { Tone::Keys } else { Tone::Value };
-        let mut spans = vec![span(LABEL_AT, label, label_tone)];
-        if selected && s.menu.rebind.is_some() {
-            spans.push(span(VALUE_AT, "[ Press key... ]", Tone::Later));
-            spans.push(span(WHEN_AT, "listening", Tone::Later));
-        } else if let Some(e) = s.menu.edit.filter(|_| selected) {
-            spans.push(span(VALUE_AT, format!("< {} >", control_choice_text(item, e)), Tone::Value));
-            spans.push(span(WHEN_AT, when, when_tone));
-        } else {
-            spans.push(span(VALUE_AT, value, value_tone));
-            spans.push(span(WHEN_AT, when, when_tone));
-        }
-        rows.push(row(if selected { Band::Selected } else { Band::Plain }, spans));
-    }
-
-    rows.push(rule());
-    let about_text = list.get(at).map_or("", |&item| control_row_view(item).3);
-    let mut about = wrap(about_text, (COLUMNS - 2) as usize);
-    about.resize(ABOUT_ROWS, String::new());
-    for line in about.into_iter().take(ABOUT_ROWS) {
-        rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
-    }
-
-    let effect_text = if s.menu.rebind.is_some() {
-        "Press any key or Mouse1-5 to bind it. Esc cancels, Delete clears, Home restores the default.".to_owned()
-    } else if let Some(ControlRow::Bind(i)) = list.get(at).copied() {
-        if let Some(clash) = mnk::conflict_for(mnk::CONTROLS[i].key) {
-            format!("Conflict: {clash}. Rebind one of them.")
-        } else {
-            format!("Default: {}. Applies immediately and saves to bindings.ini.", mnk::default_binding(mnk::CONTROLS[i].key))
-        }
-    } else {
-        "Applies immediately and saves to bindings.ini. Hotkeys: F5 on-foot, F6 cursor, F8 auto-center, [/] sens.".to_owned()
-    };
-    let mut effect = wrap(&effect_text, (COLUMNS - 2) as usize);
-    effect.resize(EFFECT_ROWS, String::new());
-    for line in effect.into_iter().take(EFFECT_ROWS) {
-        rows.push(row(
-            Band::Plain,
-            vec![span(1, line, if s.menu.rebind.is_some() { Tone::Later } else { Tone::Now })],
-        ));
-    }
-
-    let status = s.menu.note.clone().unwrap_or_else(|| match mnk::bindings_path() {
-        Some(p) => format!("File: {}", p.display()),
-        None => "Inactive: Mouse & Keyboard disabled (LARP_MNK=0, Enabled=0, or invalid bindings.ini).".to_owned(),
-    });
-    let max_status = (COLUMNS - 2) as usize;
-    let status = if status.chars().count() > max_status {
-        let tail: String = status
-            .chars()
-            .rev()
-            .take(max_status - 3)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        format!("...{tail}")
-    } else {
-        status
-    };
-    rows.push(row(Band::Plain, vec![span(1, status, Tone::Later)]));
-    rows.push(rule());
-    let hints = if s.menu.rebind.is_some() {
-        "Any key cancel   Esc cancel   Del clear   Home default"
-    } else if s.menu.edit.is_some() {
-        "Left/Right choose   A/Enter set   B/Esc cancel"
-    } else {
-        "Up/Down move   Left/Right tab   Enter edit   Esc close   F10 hide"
-    };
-    rows.push(row(Band::Hints, vec![span(1, hints, Tone::Dim)]));
-    overlay::show(Panel { columns: COLUMNS, rows });
-}
-
-/// The panel for the menu as it stands, shown from the next present.
-fn show(s: &mut State) {
-    // A tab with nothing on it (a build or host that leaves its options
-    // out) is skipped: the menu opens on the first tab that has some.
-    if s.menu.page < PRESETS_PAGE && on_page(s, s.menu.page).is_empty() {
-        if let Some(first) = (0..PRESETS_PAGE).find(|&p| !on_page(s, p).is_empty()) {
-            s.menu.page = first;
-        }
-    }
-    let page = s.menu.page;
-    s.menu.refreshed = Some(Instant::now());
-    let mut previous = s.menu.slider.take();
-    if page == CONTROLS_PAGE || page == KEYBINDS_PAGE {
-        show_controls(s);
-        return;
-    }
-    if page == PRESETS_PAGE {
-        show_presets(s);
-        return;
-    }
-    let list = on_page(s, page);
-    let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
-    let top = s.menu.top[page];
-    let mut rows = Vec::new();
-    rows.push(title_bar(page));
-    rows.extend(live_rows());
-    let about_page = PAGE_ABOUT[page];
-    rows.push(row(
-        Band::Plain,
-        vec![
-            span(1, about_page, Tone::Dim),
-            span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
-        ],
-    ));
-    rows.push(rule());
-    for slot in 0..VISIBLE {
-        let Some(&o) = list.get(top + slot) else {
-            rows.push(row(Band::Plain, Vec::new()));
-            continue;
-        };
-        let opt = &s.opts[o];
-        let selected = top + slot == at;
-        if opt.def.target == Target::FirstPersonFov {
-            let edit = s.menu.edit.filter(|_| selected);
-            rows.push(fov::row(opt, selected, edit));
-            if selected || s.menu.edit.is_none() {
-                s.menu.slider = Some(previous.take().unwrap_or_else(|| fov::Slider::new(top + slot, o)));
-            }
-            continue;
-        }
-        let label_tone = if selected { Tone::Heading } else { Tone::Text };
-        let mut spans = vec![span(LABEL_AT, opt.def.label, label_tone)];
-        match (&opt.env, s.menu.edit.filter(|_| selected)) {
-            (Some((text, _)), _) => {
-                spans.push(span(VALUE_AT, text.clone(), Tone::Fixed));
-                spans.push(span(WHEN_AT, "environment", Tone::Fixed));
-            }
-            (None, Some(e)) => {
-                spans.push(span(
-                    VALUE_AT,
-                    format!("< {} >", opt.text(pick(e))),
-                    Tone::Value,
-                ));
-                let (w, t) = when_text(opt.when(s.live));
-                spans.push(span(WHEN_AT, w, t));
-            }
-            (None, None) => {
-                spans.push(span(VALUE_AT, opt.text(opt.wanted), Tone::Value));
-                let (w, t) = when_text(opt.when(s.live));
-                spans.push(span(WHEN_AT, w, t));
-            }
-        }
-        rows.push(row(
-            if selected {
-                Band::Selected
-            } else {
-                Band::Plain
-            },
-            spans,
-        ));
-    }
-    rows.push(rule());
-    let selected = list.get(at).map(|&o| &s.opts[o]);
-    let mut about = selected.map_or_else(Vec::new, |o| wrap(o.def.about, (COLUMNS - 2) as usize));
-    about.resize(ABOUT_ROWS, String::new());
-    for line in about.into_iter().take(ABOUT_ROWS) {
-        rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
-    }
-    let (effect, effect_tone, state_line) = match selected {
-        Some(o) => match (&o.env, o.def.env) {
-            (Some((text, _)), Some(var)) => (
-                format!("Fixed by {var}={text} in the environment; the file's value is not used."),
-                Tone::Fixed,
-                if o.def.target == Target::UpscalerScale {
-                    super::ours_status(o.def.target)
-                } else {
-                    String::new()
-                },
-            ),
-            _ => {
-                let when = o.when(s.live);
-                let tone = if matches!(when, When::Now | When::Reset) {
-                    Tone::Now
-                } else {
-                    Tone::Later
-                };
-                let running = if o.wanted != o.running && !matches!(when, When::Now | When::Reset) {
-                    format!("This run: {}.", o.text(o.running))
-                } else {
-                    super::ours_status(o.def.target)
-                };
-                (file::when(when), tone, running)
-            }
-        },
-        None => (String::new(), Tone::Dim, String::new()),
-    };
-    let mut effect = wrap(&effect, (COLUMNS - 2) as usize);
-    effect.resize(EFFECT_ROWS, String::new());
-    for line in effect.into_iter().take(EFFECT_ROWS) {
-        rows.push(row(Band::Plain, vec![span(1, line, effect_tone)]));
-    }
-    let line = s.menu.note.clone().unwrap_or(state_line);
-    rows.push(row(Band::Plain, vec![span(1, line, Tone::Later)]));
-    if s.menu.note.is_none() && s.manager.is_none() && selected.is_some_and(|o| o.def.target.in_block()) {
-        let last = rows.len() - 1;
-        rows[last] = row(
-            Band::Plain,
-            vec![span(
-                1,
-                "No hooks for this build: the title's settings are not changed.",
-                Tone::Fixed,
-            )],
-        );
-    }
-    rows.push(rule());
-    let hints = if s.menu.edit.is_some() && selected.is_some_and(|o| o.def.target == Target::FirstPersonFov) {
-        "Left/Right adjust   Down reset   A/Enter save   B/Esc cancel"
-    } else if s.menu.edit.is_some() {
-        "Left/Right choose   A/Enter set   B/Esc cancel"
-    } else {
-        "Up/Down move   Left/Right page   A/Enter change   B/Esc close   F10 hide"
-    };
-    rows.push(row(Band::Hints, vec![span(1, hints, Tone::Dim)]));
-    overlay::show(Panel {
-        columns: COLUMNS,
-        rows,
-    });
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::{file, first_person_fov, parse};
+    use larp_game::settings::SETTINGS;
+    use larp_gpu::overlay::ui::{Control, Hit, Row as GRow};
+
+    /// A state with every option the menu lists, saved to a file of its own.
+    fn state_with(text: &str, tag: &str) -> State {
+        let path = std::env::temp_dir().join(format!("larp-menu-{tag}-{}.ini", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        let opts = SETTINGS
+            .iter()
+            .map(|def| Opt { def, wanted: None, running: None, queued: None, title: None, env: None })
+            .collect();
+        State {
+            path,
+            file: file::File::parse(text),
+            opts,
+            menu: Menu { open: true, ..Menu::default() },
+            manager: None,
+            live: false,
+            applied: false,
+        }
+    }
+
+    fn position(s: &State, key: &str) -> usize {
+        s.opts.iter().position(|o| o.def.key == key).unwrap_or_else(|| panic!("no option {key}"))
+    }
+
+    /// The row of option `key` on its own page, with the page made current.
+    fn go_to(s: &mut State, key: &str) -> usize {
+        let o = position(s, key);
+        let page = category(key);
+        s.menu.page = page;
+        s.menu.search.clear();
+        let (_, list, _) = view(s);
+        let at = list.iter().position(|e| *e == Entry::Opt(o)).unwrap_or_else(|| panic!("{key} is not listed on page {page}"));
+        s.menu.cursor[page] = at;
+        at
+    }
+
+    fn cleanup(s: State) {
+        let _ = std::fs::remove_file(&s.path);
+    }
 
     #[test]
     fn reflection_quality_waits_for_restart_in_both_directions() {
         use crate::settings::{BLOCK_SIZE, applying, load};
-        use std::sync::atomic::Ordering;
 
         // load and applying touch process-wide settings shared with other tests.
         const CHILD: &str = "LARP_TEST_REFLECTION_RESTART";
@@ -1366,19 +1324,17 @@ mod tests {
                 let mut guard = state();
                 let s = guard.as_mut().unwrap();
                 s.live = true;
-                s.menu.page = 2;
-                let rows = on_page(s, 2);
-                let row = rows.iter()
-                    .position(|&i| s.opts[i].def.key == "reflection_quality")
-                    .unwrap();
-                s.menu.cursor[2] = row;
+                let at = go_to(s, "reflection_quality");
+                let o = position(s, "reflection_quality");
+                assert_eq!(s.menu.cursor[2], at);
                 act_on(s, CONFIRM);
+                assert!(s.menu.popup, "a list of choices opens a popup");
                 for &action in actions {
                     act_on(s, action);
                 }
                 act_on(s, CONFIRM);
-                let opt = &s.opts[rows[row]];
-                assert_eq!(when_text(opt.when(s.live)).0, "next start");
+                let opt = &s.opts[o];
+                assert!(matches!(opt.when(s.live), When::Start(_)));
                 assert_ne!(opt.wanted, opt.running);
                 assert_eq!(opt.queued, None);
                 assert!(!QUEUED.load(Ordering::Acquire));
@@ -1406,11 +1362,11 @@ mod tests {
         std::fs::remove_dir(root).unwrap();
     }
 
-    /// The screen effects' help texts carry their warnings: each is shown whole in the
-    /// panel's rows for it, and each label fits before the value's column.
     #[test]
     fn categories_place_settings_on_the_expected_tabs() {
         assert_eq!(category("resolution"), 0);
+        assert_eq!(category("skip_intro"), 0);
+        assert_eq!(category("menu_scale"), 0);
         assert_eq!(category("upscaler_mode"), 1);
         assert_eq!(category("frame_generation"), 1);
         assert_eq!(category("rt_local_shadows"), 2);
@@ -1423,15 +1379,11 @@ mod tests {
         assert_eq!(PAGE_ABOUT.len(), PAGE_COUNT);
         // Every settings tab has something on it.
         for page in 0..PRESETS_PAGE {
-            let n = larp_game::settings::SETTINGS
-                .iter()
-                .filter(|d| category(d.key) == page && !d.at_launch() && !d.ini_only())
-                .count();
+            let n = SETTINGS.iter().filter(|d| category(d.key) == page && !d.at_launch() && !d.ini_only()).count();
             assert!(n > 0, "tab {} is empty", PAGE_NAMES[page]);
         }
-        // The tab bar fits the panel.
-        let width: usize = PAGE_NAMES.iter().map(|n| n.len() + 2).sum();
-        assert!(width <= 70, "{width}");
+        // Ten tabs and the group labels fit the sidebar.
+        assert_eq!(scene::pages().len(), PAGE_COUNT);
     }
 
     #[test]
@@ -1452,30 +1404,348 @@ mod tests {
     #[test]
     fn presets_use_real_settings_and_choices() {
         for preset in &PRESETS {
-            assert!(preset.name.len() < usize::from(VALUE_AT - LABEL_AT), "{}", preset.name);
-            assert!(wrap(preset.about, (COLUMNS - 2) as usize).len() <= 2, "{}", preset.name);
             for &(key, text) in preset.set {
-                let def = larp_game::settings::SETTINGS
-                    .iter()
-                    .find(|d| d.key == key)
-                    .unwrap_or_else(|| panic!("{}: no setting {key}", preset.name));
-                assert!(
-                    def.choices.iter().any(|c| c.text == text),
-                    "{}: {key} has no choice {text}",
-                    preset.name
-                );
+                let def = SETTINGS.iter().find(|d| d.key == key).unwrap_or_else(|| panic!("{}: no setting {key}", preset.name));
+                assert!(def.choices.iter().any(|c| c.text == text), "{}: {key} has no choice {text}", preset.name);
             }
         }
     }
 
     #[test]
-    fn the_screen_effects_help_fits_the_panel() {
+    fn the_screen_effects_help_says_they_are_experimental() {
         for key in ["depth_of_field", "vignette", "aim_vignette", "dark_edges", "heat_haze"] {
-            let def = larp_game::settings::SETTINGS.iter().find(|s| s.key == key).expect(key);
-            let about = wrap(def.about, (COLUMNS - 2) as usize);
-            assert!(about.len() <= ABOUT_ROWS, "{key}: {about:?}");
+            let def = SETTINGS.iter().find(|s| s.key == key).expect(key);
             assert!(def.about.starts_with("Experimental"), "{key}");
-            assert!(def.label.chars().count() < usize::from(VALUE_AT - LABEL_AT), "{key}");
         }
+    }
+
+    #[test]
+    fn every_setting_is_reachable_on_some_page_and_found_by_search() {
+        let mut s = state_with("", "reach");
+        for (o, opt) in s.opts.iter().enumerate() {
+            if opt.def.at_launch() || opt.def.ini_only() {
+                continue;
+            }
+            let page = category(opt.def.key);
+            assert!(entries(&s, page).contains(&Entry::Opt(o)), "{} is not on page {page}", opt.def.key);
+        }
+        for def in SETTINGS.iter().filter(|d| !d.at_launch() && !d.ini_only()) {
+            s.menu.search = def.label.to_owned();
+            let o = position(&s, def.key);
+            // Past the cap of the results the label may be crowded out only by
+            // better matches; a full label is always the best match.
+            assert!(entries(&s, SEARCH_PAGE).contains(&Entry::Opt(o)), "search for '{}' misses {}", def.label, def.key);
+        }
+        s.menu.search = "zzzz nothing".to_owned();
+        assert!(entries(&s, SEARCH_PAGE).is_empty());
+        cleanup(s);
+    }
+
+    #[test]
+    fn search_lists_matches_under_their_page_and_leaves_with_escape() {
+        let mut s = state_with("", "search");
+        s.menu.search = "shadow".to_owned();
+        assert_eq!(view_page(&s), SEARCH_PAGE);
+        let scene = scene::build(&s);
+        assert!(scene.search.found > 3);
+        assert!(scene.title == "Search" && scene.subtitle.contains("shadow"));
+        let mut items = 0;
+        for row in &scene.rows {
+            if let GRow::Item(item) = row {
+                items += 1;
+                assert!(item.matched.is_some() || item.about.to_lowercase().contains("shadow") || item.label.to_lowercase().contains("shadow"), "{}", item.label);
+            }
+        }
+        assert!(items > 0);
+        assert!(matches!(scene.rows[0], GRow::Section { .. }), "results start with the page they are on");
+        // Esc leaves the search first, the menu next.
+        s.menu.search_focus = true;
+        act_on(&mut s, BACK);
+        assert!(s.menu.search.is_empty() && !s.menu.search_focus && s.menu.open);
+        act_on(&mut s, BACK);
+        assert!(!s.menu.open);
+        cleanup(s);
+    }
+
+    #[test]
+    fn typing_focuses_the_search_and_backspace_edits_it() {
+        let mut s = state_with("", "typing");
+        assert!(typed(&mut s, &[0x53, 0x55, 0x4E])); // s u n
+        assert_eq!(s.menu.search, "sun");
+        assert!(s.menu.search_focus);
+        assert!(typed(&mut s, &[0x08]));
+        assert_eq!(s.menu.search, "su");
+        assert!(typed(&mut s, &[0x20, 0x31])); // a space is typed, then 1
+        assert_eq!(s.menu.search, "su 1");
+        s.menu.search.clear();
+        s.menu.search_focus = false;
+        assert!(typed(&mut s, &[0xBF]));
+        assert!(s.menu.search_focus && s.menu.search.is_empty());
+        cleanup(s);
+    }
+
+    #[test]
+    fn skip_intro_is_on_the_display_page_and_off_by_default() {
+        let mut s = state_with("", "skip");
+        let at = go_to(&mut s, "skip_intro");
+        let scene = scene::build(&s);
+        let GRow::Item(item) = &scene.rows[at] else { panic!("not an item") };
+        assert_eq!(item.label, "Skip intro");
+        assert_eq!(item.control, Control::Toggle(false));
+        assert_eq!(item.badge, Some(larp_gpu::overlay::ui::Badge::NextLaunch));
+        // Enter flips it and the file keeps it.
+        act_on(&mut s, CONFIRM);
+        assert!(s.file.text().contains("skip_intro = on"), "{}", s.file.text());
+        let GRow::Item(item) = &scene::build(&s).rows[at] else { panic!() };
+        assert_eq!(item.control, Control::Toggle(true));
+        assert!(s.menu.note.as_deref().is_some_and(|n| n.contains("next launch")));
+        cleanup(s);
+    }
+
+    #[test]
+    fn left_and_right_change_a_slider_in_place_and_save_once_it_rests() {
+        let mut s = state_with("", "slider");
+        go_to(&mut s, "menu_scale");
+        let o = position(&s, "menu_scale");
+        let before = s.opts[o].wanted;
+        let t0 = Instant::now();
+        act_on(&mut s, RIGHT);
+        act_on(&mut s, RIGHT);
+        assert_eq!(s.opts[o].wanted, before, "nothing is saved while it moves");
+        let shown = s.menu.edit.unwrap();
+        assert_eq!(shown, index(before) + 2);
+        // The scene already shows the pending value.
+        let at = s.menu.cursor[0];
+        let GRow::Item(item) = &scene::build(&s).rows[at] else { panic!() };
+        let Control::Slider { at: step, .. } = item.control else { panic!("{:?}", item.control) };
+        assert_eq!(step, shown);
+        assert!(!settle(&mut s, t0));
+        assert!(settle(&mut s, t0 + SETTLE * 4));
+        assert_eq!(s.opts[o].wanted, pick(shown));
+        assert!(s.menu.edit.is_none());
+        // Esc takes a pending value back; Enter saves it at once.
+        act_on(&mut s, LEFT);
+        act_on(&mut s, BACK);
+        assert!(s.menu.edit.is_none() && s.opts[o].wanted == pick(shown) && s.menu.open);
+        act_on(&mut s, LEFT);
+        act_on(&mut s, CONFIRM);
+        assert_eq!(s.opts[o].wanted, pick(shown - 1));
+        cleanup(s);
+    }
+
+    #[test]
+    fn a_pending_value_is_saved_before_the_cursor_moves_away() {
+        let mut s = state_with("", "moveaway");
+        go_to(&mut s, "menu_scale");
+        let o = position(&s, "menu_scale");
+        act_on(&mut s, RIGHT);
+        let to = s.menu.edit.unwrap();
+        act_on(&mut s, DOWN);
+        assert_eq!(s.opts[o].wanted, pick(to));
+        assert!(s.menu.edit.is_none());
+        cleanup(s);
+    }
+
+    #[test]
+    fn toggles_flip_on_left_and_right_without_waiting() {
+        let mut s = state_with("", "toggle");
+        go_to(&mut s, "menu_animations");
+        let o = position(&s, "menu_animations");
+        act_on(&mut s, LEFT);
+        assert_eq!(s.opts[o].wanted, toggle_pick(s.opts[o].def, false));
+        act_on(&mut s, RIGHT);
+        assert_eq!(s.opts[o].wanted, toggle_pick(s.opts[o].def, true));
+        cleanup(s);
+    }
+
+    #[test]
+    fn sections_fold_with_space_and_enter_and_keep_the_cursor_on_the_title() {
+        let mut s = state_with("", "fold");
+        go_to(&mut s, "skip_intro");
+        let before = entries(&s, 0).len();
+        assert!(typed(&mut s, &[0x20]));
+        let after = entries(&s, 0);
+        assert!(after.len() < before);
+        let (_, list, at) = view(&s);
+        assert_eq!(list[at], Entry::Header("Startup"));
+        let scene = scene::build(&s);
+        assert!(scene.rows.iter().any(|r| matches!(r, GRow::Section { title, collapsed: true, count: 1, .. } if title == "Startup")));
+        act_on(&mut s, CONFIRM);
+        assert_eq!(entries(&s, 0).len(), before);
+        let (_, list, at) = view(&s);
+        assert!(matches!(list[at], Entry::Opt(_)), "the cursor moves onto the row under the title");
+        cleanup(s);
+    }
+
+    #[test]
+    fn the_cursor_never_rests_on_a_header_over_rows() {
+        let mut s = state_with("", "cursor");
+        for page in 0..PAGE_COUNT {
+            s.menu.page = page;
+            let (_, list, mut at) = view(&s);
+            for _ in 0..list.len() * 2 {
+                assert!(selectable(&list, at), "page {page}: {at}");
+                at = step_cursor(&list, at, 1);
+            }
+        }
+        cleanup(s);
+    }
+
+    #[test]
+    fn the_scene_is_the_list_with_one_selected_row_and_helpful_hints() {
+        let mut s = state_with("", "scene");
+        for page in 0..PAGE_COUNT {
+            s.menu.page = page;
+            let scene = scene::build(&s);
+            assert_eq!(scene.pages.len(), PAGE_COUNT);
+            assert_eq!(scene.page, page);
+            assert_eq!(scene.rows.len(), entries(&s, page).len(), "{}", PAGE_NAMES[page]);
+            assert!(!scene.hints.is_empty());
+            let at = scene.selected.expect("a row is selected");
+            assert!(matches!(scene.rows[at], GRow::Item(_)) || matches!(scene.rows[at], GRow::Section { collapsed: true, .. }));
+            // Ids are unique, so animation state can follow a row.
+            let mut ids: Vec<u32> = scene.rows.iter().map(GRow::id).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            assert_eq!(ids.len(), scene.rows.len(), "{}", PAGE_NAMES[page]);
+        }
+        cleanup(s);
+    }
+
+    #[test]
+    fn mouse_presses_act_on_the_row_they_hit() {
+        let mut s = state_with("", "mouse");
+        let at = go_to(&mut s, "menu_animations");
+        let o = position(&s, "menu_animations");
+        let out = (1920, 1080);
+        let mid = [0.5, 0.5];
+        // A toggle flips.
+        assert!(pointer::step(&mut s, Hit::Toggle(at), false, true, out, mid));
+        assert_eq!(s.opts[o].wanted, toggle_pick(s.opts[o].def, false));
+        // A held button is not a second click.
+        assert!(!pointer::step(&mut s, Hit::Toggle(at), true, true, out, mid));
+        // A segment picks its choice.
+        let at = go_to(&mut s, "menu_scale");
+        let o = position(&s, "menu_scale");
+        assert!(pointer::step(&mut s, Hit::Segment(at, 3), false, true, out, mid));
+        assert_eq!(s.opts[o].wanted, pick(3));
+        // A slider drags: nothing is saved until the button is let go.
+        assert!(pointer::step(&mut s, Hit::Slider(at, 1), false, true, out, mid));
+        assert!(pointer::step(&mut s, Hit::Slider(at, 5), true, true, out, mid));
+        assert_eq!(s.opts[o].wanted, pick(3));
+        assert!(pointer::step(&mut s, Hit::None, true, false, out, mid));
+        assert_eq!(s.opts[o].wanted, pick(5));
+        // A tab changes the page, clearing a search.
+        s.menu.search = "x".to_owned();
+        pointer::step(&mut s, Hit::Tab(2), false, true, out, mid);
+        assert_eq!(s.menu.page, 2);
+        assert!(s.menu.search.is_empty());
+        // A section title folds it.
+        let (page, list, _) = view(&s);
+        let header = list.iter().position(|e| matches!(e, Entry::Header(_))).unwrap();
+        let Entry::Header(name) = list[header] else { unreachable!() };
+        pointer::step(&mut s, Hit::Section(header), false, true, out, mid);
+        assert!(entries::collapsed(&s, page, name));
+        // The close button closes.
+        pointer::step(&mut s, Hit::Close, false, true, out, mid);
+        assert!(!s.menu.open);
+        cleanup(s);
+    }
+
+    #[test]
+    fn a_popup_takes_a_click_on_an_option_and_drops_on_a_click_away() {
+        let mut s = state_with("", "popup");
+        let at = go_to(&mut s, "reflection_quality");
+        let o = position(&s, "reflection_quality");
+        let out = (1920, 1080);
+        let mid = [0.5, 0.5];
+        pointer::step(&mut s, Hit::Choice(at), false, true, out, mid);
+        assert!(s.menu.popup && s.menu.edit.is_some());
+        let scene = scene::build(&s);
+        let popup = scene.popup.expect("a popup is described");
+        assert!(popup.options.len() >= 3);
+        pointer::step(&mut s, Hit::PopupAway, false, true, out, mid);
+        assert!(s.menu.edit.is_none() && s.opts[o].wanted.is_none());
+        pointer::step(&mut s, Hit::Choice(at), false, true, out, mid);
+        pointer::step(&mut s, Hit::PopupOption(2), false, true, out, mid);
+        assert!(s.menu.edit.is_none());
+        assert_eq!(s.opts[o].wanted, pick(scene::popup_indices(s.opts[o].def)[2]));
+        cleanup(s);
+    }
+
+    #[test]
+    fn page_keys_move_the_cursor_and_do_not_change_page() {
+        let mut s = state_with("", "pgdn");
+        s.menu.page = 3;
+        let (_, list, at) = view(&s);
+        assert!(list.len() > PAGE_STEP + 2);
+        assert!(typed(&mut s, &[0x22]));
+        let (_, _, down) = view(&s);
+        assert!(down > at);
+        assert!(typed(&mut s, &[0x23]));
+        let (_, list, end) = view(&s);
+        assert!(selectable(&list, end) && end + 1 >= list.len().saturating_sub(1));
+        assert!(typed(&mut s, &[0x24]));
+        let (_, list, first) = view(&s);
+        assert_eq!(first, (0..list.len()).find(|&i| selectable(&list, i)).unwrap());
+        assert_eq!(s.menu.page, 3);
+        cleanup(s);
+    }
+
+    #[test]
+    fn a_preset_applies_from_enter_and_says_so() {
+        let mut s = state_with("", "preset");
+        s.menu.page = PRESETS_PAGE;
+        s.menu.cursor[PRESETS_PAGE] = 1;
+        let (_, list, _) = view(&s);
+        assert_eq!(list[1], Entry::Preset(0));
+        act_on(&mut s, CONFIRM);
+        let note = s.menu.note.clone().unwrap();
+        assert!(note.starts_with("Applied Stability"), "{note}");
+        assert!(preset_changes(&s, &PRESETS[0]).is_empty());
+        act_on(&mut s, CONFIRM);
+        assert!(s.menu.note.as_deref().unwrap().contains("already set"));
+        cleanup(s);
+    }
+
+    #[test]
+    fn fov_previews_cancels_and_saves_without_changing_camera_mode() {
+        let def = SETTINGS.iter().find(|d| d.target == Target::FirstPersonFov).unwrap();
+        let text = "[picture]\nfirst_person = off\n; preserve this\nfirst_person_fov = 91\n";
+        let mut s = state_with(text, "fov");
+        let o = position(&s, "first_person_fov");
+        let saved = parse(def, "91").unwrap();
+        s.opts[o].wanted = saved;
+        s.opts[o].running = saved;
+        crate::settings::ours(def.target, s.opts[o].written());
+        assert_eq!(first_person_fov(), Some(91.0));
+        go_to(&mut s, "first_person_fov");
+        act_on(&mut s, RIGHT);
+        assert_eq!(first_person_fov(), Some(92.0), "the camera follows the slider");
+        assert_eq!(s.file.text(), text, "nothing is written yet");
+        act_on(&mut s, BACK);
+        assert_eq!(first_person_fov(), Some(91.0), "Esc takes the preview back");
+        act_on(&mut s, RIGHT);
+        act_on(&mut s, CONFIRM);
+        assert_eq!(first_person_fov(), Some(92.0));
+        assert_eq!(std::fs::read_to_string(&s.path).unwrap(), text.replace("91", "92"));
+        // Closing with a preview pending restores the saved value.
+        act_on(&mut s, RIGHT);
+        assert_eq!(first_person_fov(), Some(93.0));
+        close(&mut s);
+        assert_eq!(first_person_fov(), Some(92.0));
+        // The first step is the game's own field of view.
+        s.menu.open = true;
+        let at = s.menu.cursor[0];
+        for _ in 0..(at + 200) {
+            act_on(&mut s, LEFT);
+            if s.menu.edit == Some(0) {
+                break;
+            }
+        }
+        assert_eq!(first_person_fov(), None);
+        act_on(&mut s, CONFIRM);
+        assert_eq!(std::fs::read_to_string(&s.path).unwrap(), text.replace("91", "default"));
+        cleanup(s);
     }
 }

@@ -34,8 +34,17 @@ use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Tar
 
 pub use menu::{
     BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input,
-    input_with_keys,
+    input_with_keys, wheel,
 };
+
+/// Whether the file asks to skip the opening logos and intro movies (the
+/// launch reads it; `ours` sets it from the file's value at load).
+static SKIP_INTRO: AtomicBool = AtomicBool::new(false);
+
+/// `skip_intro` as the settings file has it.
+pub fn skip_intro() -> bool {
+    SKIP_INTRO.load(Ordering::Relaxed)
+}
 
 /// An option's value: one of its choices, or `None`, the title's own (the
 /// layer's, for one of the layer's options).
@@ -320,8 +329,11 @@ fn ours(target: Target, value: Option<f64>) {
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::PanelScale => larp_gpu::overlay::ask_panel_scale((value.unwrap_or(1.0) * 100.0).round() as u32),
+        Target::SkipIntro => SKIP_INTRO.store(value == Some(1.0), Ordering::Relaxed),
+        Target::MenuAnimations => larp_gpu::overlay::ask_menu_animations(value.is_none_or(|v| v >= 0.5)),
+        Target::MenuScale => larp_gpu::overlay::ask_menu_scale(value.unwrap_or(1.0) as f32),
+        Target::MenuOpacity => larp_gpu::overlay::ask_menu_opacity(value.unwrap_or(1.0) as f32),
         Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => {}
-        Target::SkipIntro | Target::MenuAnimations | Target::MenuScale | Target::MenuOpacity => {}
     }
 }
 
@@ -1333,22 +1345,15 @@ mod tests {
             assert!(input(action, true));
             input(0, false);
         };
-        let row = SETTINGS.iter()
-            .filter(|s| menu::category(s.key) == 0 && !s.at_launch() && !s.ini_only())
-            .position(|s| s.target == Target::PanelScale)
-            .unwrap();
         press(TOGGLE);
-        for _ in 0..row {
-            press(DOWN);
-        }
+        menu::focus(state().as_mut().unwrap(), "panel_scale");
         if case == "50" {
             // An invalid override leaves the saved choice editable.
             assert_eq!(panel_scale(), 75);
-            for (label, percent) in [
-                ("100%", 100), ("125%", 125), ("150%", 150), ("200%", 200), ("default", 100), ("75%", 75),
+            for (action, label, percent) in [
+                (RIGHT, "100%", 100), (RIGHT, "125%", 125), (RIGHT, "150%", 150), (RIGHT, "200%", 200), (LEFT, "150%", 150),
             ] {
-                press(CONFIRM);
-                press(RIGHT);
+                press(action);
                 press(CONFIRM);
                 assert_eq!(panel_scale(), percent);
                 assert_eq!(fs::read_to_string(&path).unwrap(), text.replace("75%", label));
@@ -1356,7 +1361,6 @@ mod tests {
             }
         } else {
             assert_eq!(panel_scale(), 124);
-            press(CONFIRM);
             press(RIGHT);
             press(CONFIRM);
             assert_eq!(panel_scale(), 124);
@@ -1556,16 +1560,12 @@ mod tests {
             input(0, false);
         };
         press(TOGGLE);
-        press(CONFIRM);
         press(RIGHT);
-        press(CONFIRM);
         assert!(larp_gpu::rr::asked());
         assert_eq!(state().as_ref().unwrap().opts[0].running, on);
         assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = on"));
 
-        press(CONFIRM);
         press(LEFT);
-        press(CONFIRM);
         assert!(!larp_gpu::rr::asked());
         assert_eq!(state().as_ref().unwrap().opts[0].running, off);
         assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = off"));
