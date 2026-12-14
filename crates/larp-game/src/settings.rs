@@ -1070,6 +1070,38 @@ mod tests {
     }
 
     #[test]
+    fn sizes_round_trip_through_the_packed_number_and_stay_exact() {
+        for (w, h) in [(1280, 720), (1920, 1080), (2560, 1080), (3440, 1440), (5120, 2160), (7680, 4320), (65535, 65535)] {
+            assert_eq!(size_of(size(w, h)), (w, h));
+        }
+        // Wider than tall sorts above a smaller width of the same height.
+        assert!(size(3440, 1440) > size(2560, 1440));
+        assert!(size(2560, 1080) < size(2560, 1440));
+    }
+
+    #[test]
+    fn every_resolution_choice_is_a_real_size_and_the_title_only_lists_16_by_9() {
+        let def = SETTINGS.iter().find(|s| s.key == "resolution").unwrap();
+        for c in def.choices.iter().filter(|c| c.text != "default") {
+            let (w, h) = size_of(c.value);
+            assert_eq!(c.text, format!("{w}x{h}"));
+            assert!(w >= 640 && h >= 360 && w <= 7680 && h <= 4320, "{}", c.text);
+            if title_lists(w, h) {
+                assert_eq!(w * 9, h * 16, "{} is in the title's list but not 16:9", c.text);
+            }
+        }
+    }
+
+    #[test]
+    fn hdr_is_a_startup_only_off_on_switch() {
+        let def = SETTINGS.iter().find(|s| s.key == "hdr").unwrap();
+        let v: Vec<(&str, f64)> = def.choices.iter().map(|c| (c.text, c.value)).collect();
+        assert_eq!(v, [("off", 0.0), ("on", 1.0)]);
+        assert!(matches!(def.when, When::Start(_)));
+        assert_eq!(def.env, Some("LARP_HDR"));
+    }
+
+    #[test]
     fn frame_rate_choices_ascend_and_stay_in_the_files_range() {
         let def = SETTINGS.iter().find(|s| s.key == "frame_rate").unwrap();
         let v: Vec<f64> = def.choices.iter().map(|c| c.value).collect();
