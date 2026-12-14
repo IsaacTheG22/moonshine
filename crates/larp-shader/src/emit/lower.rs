@@ -338,14 +338,36 @@ thread_local! {
 }
 
 /// Master kill switch for promoted direct root-signature bindings
-/// (`LARP_PROMOTE_BINDINGS`, default ON; `0`/`off`/`false` disables all
-/// promoted CBVs, SRVs, table SRVs, samplers, table UAVs, and packed shifts).
+/// (`LARP_PROMOTE_BINDINGS`, default OFF in Moonshine: v0.7.2 black blocks on
+/// NVIDIA, vodka #2171; `1`/`on`/`true` opts in to promoted CBVs, SRVs, table
+/// SRVs, samplers, table UAVs, and packed shifts).
 pub fn promote_bindings_enabled() -> bool {
     if PROMOTE_CBVS_DISABLED.with(|c| c.get()) {
         return false;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| env_switch_on("LARP_PROMOTE_BINDINGS"))
+    *ON.get_or_init(|| promote_switch_value(std::env::var("LARP_PROMOTE_BINDINGS").ok().as_deref()))
+}
+
+/// [`promote_bindings_enabled`] for a variable's value (`None`: not set): off
+/// unless asked for.
+pub(crate) fn promote_switch_value(value: Option<&str>) -> bool {
+    match value.map(str::trim) {
+        Some(s) => s == "1" || s.eq_ignore_ascii_case("on") || s.eq_ignore_ascii_case("true"),
+        None => false,
+    }
+}
+
+#[cfg(test)]
+mod promote_default_tests {
+    use super::promote_switch_value;
+    #[test]
+    fn promoted_bindings_are_opt_in() {
+        assert!(!promote_switch_value(None));
+        assert!(!promote_switch_value(Some("0")));
+        assert!(promote_switch_value(Some("1")));
+        assert!(promote_switch_value(Some("on")));
+    }
 }
 
 /// `LARP_ROOT_BUDGET_GUARD` (default on; `0`/`off` disables): a stage whose
