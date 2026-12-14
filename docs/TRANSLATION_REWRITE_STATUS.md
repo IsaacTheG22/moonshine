@@ -21,6 +21,8 @@ Updated as work lands. Plan: `TRANSLATION_REWRITE_PLAN.md`. "Unmeasured" means b
 
 - **Shader dedup survey**: `pipeline.rs::shared_shader` already dedups containers by full blake3 and counts `KEPT` (count, bytes); so shader dedup is not a gap. Pipelines carry a `key` (`pipeline/make.rs`); whether equal keys share one host PSO is pipeline scheduling, now cpu-perf's: hand over, not mine.
 
+- **M1 fuzz (IR level)** `larp-shader/tests/ir_fuzz.rs`: 2000 random scalar programs with if/else diamonds, wave32+64, built to SSA; checks single definition, defined reads, phi arity, pred/succ agreement. Passes. No DXIL module interpreter exists (would be needed to compare emitted code with `refexec`); that is the large remaining piece of M1.3. Next cheap step: an SSA evaluator over IR for the scalar subset, compared with `refexec::Wave` on the same random programs (checks `ir::build` + later passes preserve semantics).
+
 ## Next (resume here)
 1. Shader validation harness: module interpreter for differential tests (M1.3), then wave-pair differential (M1.4).
 2. by_hash inventory to general fixes (M1.6), each behind a switch.
