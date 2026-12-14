@@ -231,3 +231,12 @@ loop) and per-list wake-ups. The `.cpu.csv` now has `ready_contended`, `ready_wa
 would not help and the time is in translation itself. A stealing pool is deliberately not built
 before that evidence (C0): its scheduling rules (`required` promotion, `handoff`, largest-first,
 `claim`) are coupled to the one queue and a wrong change hangs the submission.
+
+## 11. #2420 (CPU regression on 4C/8T, v0.7.3), static reading only
+
+On 8 logical processors `subrender::default_workers` gives `(8/2).clamp(6, most)` = 6 title recording
+workers, and the topology plan gives `(8/2).clamp(2, 8)` = 4 translators, unpinned (no spare cores):
+10 recording threads plus the title's own threads on 4 physical cores. Candidates, in order of
+test cost: `LARP_SUBRENDER_WORKERS=5` (the built-in count, off the added workers), `LARP_THIN_THREADS=2`
+or `3`, `LARP_TOPOLOGY=0`, `LARP_THIN_PRIORITY=0`. Do not change defaults without the reporter's
+`.cpu.csv` (`tr_load` low = too many translators). Checklist C8.
