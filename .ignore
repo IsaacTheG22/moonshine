@@ -1,0 +1,17 @@
+# Search noise filter for ripgrep-based tools (Grep/Glob). Does not block direct reads.
+target/
+launcher/dist/
+node_modules/
+third-party/
+shaders/**/*.dxil
+shaders/**/*.bin
+docs/menu-previews/
+launcher/src/locales/
+Cargo.lock
+launcher/package-lock.json
+UPSTREAM-CHANGELOG.md
+*.ppm
+*.png
+*.svg
+*.log
+*.csv

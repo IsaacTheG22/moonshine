@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./target/**)",
+      "Read(**/node_modules/**)",
+      "Read(./launcher/dist/**)",
+      "Read(./launcher/src-tauri/target/**)",
+      "Read(./.claude/worktrees/**)",
+      "Read(**/*.dxil)",
+      "Read(**/*.pdb)",
+      "Read(**/*.dll)",
+      "Read(**/*.exe)",
+      "Read(**/*.zip)",
+      "Read(**/*.ppm)"
+    ]
+  }
+}
