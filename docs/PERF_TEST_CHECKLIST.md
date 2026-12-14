@@ -84,6 +84,49 @@ nothing was found that the code justifies changing without a trace. Use
   cards; no evidence they help a 16 GB card and they change the compaction
   trigger on every card.
 
+## Round 3: runtime diagnostics and safety nets
+
+Black blocks (#1601 #1553 #1487 #1757) need evidence from your machine. Do
+this once, on the night route where they show:
+
+1. Start with `LARP_DEBUG_RT_SHADOW=1` and `LARP_BENCH_LOG=<path>` (or via
+   `bench.ps1 -Run`; set the first variable in the shell before it).
+2. Play the night drive. When blocks appear, note the time (the CSV's `t_ms`
+   is since the first frame; the log's lines carry wall-clock time).
+3. The log has one `rt debug:` line a second: top-level builds, bottom-level
+   builds, updates, recording time. `bench.ps1` prints
+   `rt_frames_with_builds_pct`, `rt_record_ms_per_frame` and the frame time
+   with and without builds. Blocks that track frames with many TLAS builds
+   or updates point at the TLAS path; blocks with steady builds do not.
+4. Repeat with `LARP_RT_NO_UPDATES=top` (in-place TLAS updates become full
+   builds). If the blocks vanish, a stale or refitted TLAS is the cause; send
+   both logs. If not, it is not the TLAS update path. Expect more build time.
+5. Also try, one at a time: F10 local shadows Low; `LARP_RT=off`;
+   `LARP_FOG_TILE_BOUNDS=0`. Report which of these changes the blocks.
+
+Other additions:
+- DLSS now replaces a non-finite or huge jitter and a non-positive frame time
+  (first 8 logged as `DLSS: the title passed ...`). If you ever see those
+  lines, send the log: the title is passing bad inputs. Grain or smear that
+  does not clear after a camera cut is the symptom this guards.
+- `memory growth:` warning: logged when RAM or VRAM climbs 1 GB over 10
+  minutes and is still rising. Play 60+ minutes; no such line means flat.
+  `LARP_GROWTH_WATCH=0` turns it off.
+- New bench CSV columns `rt_tlas, rt_blas, rt_upd, rt_us` (per frame).
+
+Reviewed, nothing changed (no evidence to justify a change without a run):
+- Mip bias: `mip_bias.rs` already implements NVIDIA's `log2(render/display)
+  - 1` rule behind `LARP_MIP_BIAS` with tests.
+- DLSS preset: K by default, `LARP_DLSS_PRESET` overrides; per-mode presets
+  were not changed without a visual A/B.
+- Memory governor: `cardmem.rs` already raises streaming pressure when the
+  card is over its target or the pool is full, and lowers it when calm. A
+  second governor would duplicate it; `LARP_MEM_GOVERNOR` was not added.
+- Pacing: the swap chain has 2 buffers (Streamline's count when it owns the
+  chain), Reflex markers and sleep are in `reflex.rs`, and the game's own
+  frame-rate cap offers 20/30/40/60. For the 40 fps target set F10
+  Frame-rate cap to 40.
+
 ## Known unfixed
 
 - #1601 #1553 #1487 #1757 (black blocks): #1614 and #1225 target causes in the
