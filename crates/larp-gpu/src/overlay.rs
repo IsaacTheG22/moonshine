@@ -1,5 +1,5 @@
-//! Panels of text the layer draws over the frame it presents: the settings
-//! menu (`larp_hle::settings`) in the middle, the performance panel
+//! Panels the layer draws over the frame it presents: the settings
+//! menu (`larp_hle::settings`, drawn by [`ui`]) in the middle, the performance panel
 //! ([`perf`]) in the top left corner, and the pipelines' progress
 //! (`crate::pipeline`) in the middle of the top, each shown and hidden on
 //! its own.
@@ -16,9 +16,11 @@
 //! uploaded by its own worker, so a present only records the copy.
 
 mod font;
-mod modern;
 pub mod perf;
 mod ttf;
+pub mod ui;
+
+pub use ui::{ask_menu_animations, ask_menu_opacity, ask_menu_scale};
 
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -206,14 +208,9 @@ pub(crate) fn shown() -> bool {
 /// pixel of space on either side and below it.
 const CELL_W: u32 = 12;
 const GLYPH_H: u32 = 18;
-/// The corner panels' title row height, and the menu's look below.
+/// The corner panels' title row height.
 const TITLE_H: u32 = 34;
 const RULE_H: u32 = 12;
-/// The menu's look: a little taller rows and a taller header.
-const MENU_MARGIN: u32 = 20;
-const MENU_ROW_H: u32 = 30;
-const MENU_TITLE_H: u32 = 64;
-const MENU_RULE_H: u32 = 14;
 
 /// How a panel is drawn: the scale of its pixels, and its spacing before
 /// scaling.
@@ -227,22 +224,15 @@ struct Look {
     row: u32,
     /// A line around the panel.
     border: bool,
-    /// Drawn in the menu's own look (`modern`) rather than on the text grid.
-    modern: bool,
     /// The heights of title and rule rows.
     title: u32,
     rule: u32,
 }
 
 impl Look {
-    /// The settings menu's, at a whole scale.
-    fn menu(scale: u32) -> Look {
-        Look { scale: scale as f32, margin: MENU_MARGIN, row: MENU_ROW_H, border: true, modern: true, title: MENU_TITLE_H, rule: MENU_RULE_H }
-    }
-
     /// The corner and top banner panels: closer set, with a crisp launcher card border.
     fn corner(scale: f32) -> Look {
-        Look { scale, margin: 12, row: 22, border: true, modern: false, title: TITLE_H, rule: RULE_H }
+        Look { scale, margin: 12, row: 22, border: true, title: TITLE_H, rule: RULE_H }
     }
 
     /// A length before scaling, in the picture's pixels.
@@ -510,7 +500,7 @@ fn row_height(band: &Band, look: &Look) -> u32 {
         Band::Rule => look.rule,
         Band::Bars(_) | Band::Head => 2 * look.row,
         Band::Meter { thick, .. } => u32::from(*thick) + 3,
-        Band::Stats => look.row + if look.modern { 14 } else { 0 },
+        Band::Stats => look.row,
         Band::Plain | Band::Hints | Band::Selected | Band::Slider { .. } => look.row,
     }
 }
@@ -528,54 +518,13 @@ fn size(panel: &Panel, look: &Look) -> (u32, u32) {
     (width, height)
 }
 
-/// The largest whole scale at which the menu's panel fits the output, from
-/// one for each 1080 rows of it; 0 if it does not fit at 1.
-fn scale(panel: &Panel, width: u32, height: u32) -> u32 {
-    let (w, h) = size(panel, &Look::menu(1));
-    let mut s = (height / 1080).max(1);
-    while s > 0 && (w * s > width || h * s > height) {
-        s -= 1;
-    }
-    s
-}
-
-/// The pointer's fractional column on the settings slider row. During a
-/// drag keep tracking horizontally even if the pointer leaves the row.
-/// The cursor is normalized to the client area, which may stretch the output.
-pub fn menu_slider_column(output: (u32, u32), cursor: [f32; 2], dragging: bool) -> Option<f32> {
-    let slot = &SLOTS[Place::Middle as usize];
-    if !slot.shown.load(Ordering::Acquire) {
-        return None;
-    }
-    let guard = slot.panel.lock().unwrap_or_else(|e| e.into_inner());
-    slider_column(&guard.as_ref()?.1, output, cursor, dragging)
-}
-
-fn slider_column(panel: &Panel, (width, height): (u32, u32), [x, y]: [f32; 2], dragging: bool) -> Option<f32> {
-    let s = scale(panel, width, height);
-    if s == 0 {
-        return None;
-    }
-    let look = Look::menu(s);
-    let (w, h) = size(panel, &look);
-    let local = |v: f32, output, extent| (v * output as f32 - ((output - extent * s) / 2) as f32) / s as f32;
-    let y = local(y, height, h);
-    let mut at = top(panel, &look);
-    for row in &panel.rows {
-        let bottom = at + row_height(&row.band, &look);
-        if matches!(row.band, Band::Slider { .. }) && (dragging || (at as f32..bottom as f32).contains(&y)) {
-            return Some((local(x, width, w) - look.margin as f32) / CELL_W as f32);
-        }
-        at = bottom;
-    }
-    None
-}
-
 /// A panel drawn: `width` x `height` pixels, RGB, rows top to bottom.
 pub(crate) struct Picture {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) pixels: Vec<[u8; 3]>,
+    /// The radius in pixels of the rounded corners the copy leaves out (0: square).
+    pub(crate) corner: u32,
 }
 
 /// Draws `panel` as `look` has it. An edge is its place before scaling
@@ -584,9 +533,6 @@ pub(crate) struct Picture {
 /// text keeps its shape at a scale that is not whole; at a whole scale
 /// every pixel is covered wholly or not at all.
 fn raster(panel: &Panel, look: Look) -> Picture {
-    if look.modern {
-        return modern::raster(panel, look);
-    }
     let p = palette();
     let (w, h) = size(panel, &look);
     let px = |v: u32| look.px(v);
@@ -742,6 +688,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         width,
         height,
         pixels,
+        corner: 0,
     }
 }
 
@@ -785,6 +732,7 @@ fn half(v: f32) -> u16 {
 pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch: usize) {
     let pq = (texel == Texel::Rgb10a2 && crate::hdr::hdr_active()).then(crate::hdr::paper_white);
     let mut pq_cache: std::collections::HashMap<[u8; 3], u32> = std::collections::HashMap::new();
+    let mut last_pq: Option<([u8; 3], u32)> = None;
     let linear = |v: u8| {
         let c = f32::from(v) / 255.0;
         if c <= 0.04045 {
@@ -812,9 +760,14 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
                     Texel::Rgb10a2 => {
                         let ten = |v: u8| u32::from(v) * 1023 / 255;
                         let v = match pq {
-                            Some(white) => *pq_cache
-                                .entry([r, g, b])
-                                .or_insert_with(|| crate::hdr::pq_word([r, g, b], white)),
+                            Some(_) if last_pq.is_some_and(|(c, _)| c == [r, g, b]) => last_pq.map_or(0, |(_, v)| v),
+                            Some(white) => {
+                                let v = *pq_cache
+                                    .entry([r, g, b])
+                                    .or_insert_with(|| crate::hdr::pq_word([r, g, b], white));
+                                last_pq = Some(([r, g, b], v));
+                                v
+                            }
                             None => ten(r) | ten(g) << 10 | ten(b) << 20 | 3 << 30,
                         };
                         out.add(4 * x).cast::<u32>().write_unaligned(v);
@@ -847,7 +800,7 @@ mod copy {
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
 
-    use super::{Look, PLACES, Panel, Picture, Place, SLOTS, Texel, changed_panel, encode, perf, raster, scale, size};
+    use super::{Look, PLACES, Panel, Picture, Place, SLOTS, Texel, changed_panel, encode, perf, raster, size, ui};
 
     /// A place's drawn panel: an upload buffer laid out as a texture of the
     /// back buffer's format, for one output, and the number of the panel in
@@ -880,6 +833,10 @@ mod copy {
         buffer: ID3D12Resource,
         footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
         inset: u32,
+        /// Where the menu is nudged from the middle (its slide), in pixels.
+        dy: i32,
+        /// The menu's rounded corners' radius: the copy leaves them out.
+        corner: u32,
     }
 
     /// Between the corner's panel and the output's edges, before scaling.
@@ -951,6 +908,7 @@ mod copy {
         format: DXGI_FORMAT,
         texel: Texel,
         inset: u32,
+        dy: i32,
     ) -> Option<Prepared> {
         let pitch = (u64::from(picture.width) * texel.bytes() as u64)
             .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
@@ -967,7 +925,7 @@ mod copy {
         };
         // SAFETY: the new mapped buffer holds pitch bytes for each row.
         unsafe { encode(picture, texel, data, pitch as usize) };
-        Some(Prepared { buffer, footprint, inset })
+        Some(Prepared { buffer, footprint, inset, dy, corner: picture.corner })
     }
 
     pub(super) fn prepare_corner(panel: &Panel, output: Output) -> Option<Prepared> {
@@ -975,7 +933,7 @@ mod copy {
         let format = output.format;
         let look = corner_look(panel, output)?;
         let picture = raster(panel, look);
-        prepare(host, &picture, format, texel(format)?, look.px(CORNER_INSET))
+        prepare(host, &picture, format, texel(format)?, look.px(CORNER_INSET), 0)
     }
 
     /// Records into `list` the copies of the panels shown into `back` (in
@@ -1022,21 +980,22 @@ mod copy {
             *drawn = None;
         }
         let d = drawn.get_or_insert_with(|| Drawn { output, panel: None, number: 0 });
-        let look_of = |panel: &Panel| match place {
-            Place::Middle => {
-                let s = scale(panel, width, height);
-                (s > 0).then(|| Look::menu(s))
+        if place == Place::Middle {
+            // The settings window: its own clock draws it when it moves.
+            if let Some(frame) = ui::frame((width, height)) {
+                d.panel = None;
+                d.panel = Some(prepare(host, &frame.picture, format, texel, 0, frame.dy)?);
             }
-            Place::Corner | Place::Top => corner_look(panel, output),
-        };
+            return record_prepared(list, back, width, height, place, d.panel.as_ref()?);
+        }
+        let look_of = |panel: &Panel| corner_look(panel, output);
         if let Some((number, panel)) = changed_panel(place, d.number) {
             // An unrenderable replacement must not freeze the old panel.
             // Keep retrying transient upload failures on the next present.
             d.panel = None;
             let look = look_of(&panel)?;
             let picture = raster(&panel, look);
-            let inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
-            d.panel = Some(prepare(host, &picture, format, texel, inset)?);
+            d.panel = Some(prepare(host, &picture, format, texel, look.px(CORNER_INSET), 0)?);
             d.number = number;
         }
         record_prepared(list, back, width, height, place, d.panel.as_ref()?)
@@ -1050,14 +1009,14 @@ mod copy {
         place: Place,
         panel: &Prepared,
     ) -> Option<ID3D12Resource> {
-        let Prepared { buffer, footprint, inset } = panel;
+        let Prepared { buffer, footprint, inset, dy, corner } = panel;
         let inset = *inset;
         let f = footprint.Footprint;
         if f.Width + inset > width || f.Height + inset > height {
             return None;
         }
         let (x, y) = match place {
-            Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
+            Place::Middle => ((width - f.Width) / 2, (((height - f.Height) / 2) as i32 + dy).clamp(0, (height - f.Height) as i32) as u32),
             Place::Corner => (inset, inset),
             Place::Top => ((width - f.Width) / 2, inset),
         };
@@ -1076,8 +1035,33 @@ mod copy {
         // SAFETY: an open list; the back buffer is a copy destination and
         // holds the footprint at (x, y); the caller keeps the buffer until
         // the list has run.
-        unsafe { list.CopyTextureRegion(&to, x, y, 0, &from, None) };
+        unsafe {
+            let (w, h, r) = (f.Width, f.Height, *corner);
+            if r == 0 || h <= 2 * r || w <= 2 * r {
+                list.CopyTextureRegion(&to, x, y, 0, &from, None);
+            } else {
+                // The window's corners are rounded: the middle in one copy,
+                // each row of the corners from its own first pixel on.
+                let band = D3D12_BOX { left: 0, top: r, front: 0, right: w, bottom: h - r, back: 1 };
+                list.CopyTextureRegion(&to, x, y + r, 0, &from, Some(&band));
+                for row in 0..r {
+                    let inset = corner_inset(r, row);
+                    for at in [row, h - 1 - row] {
+                        let b = D3D12_BOX { left: inset, top: at, front: 0, right: w - inset, bottom: at + 1, back: 1 };
+                        list.CopyTextureRegion(&to, x + inset, y + at, 0, &from, Some(&b));
+                    }
+                }
+            }
+        }
         Some(buffer.clone())
+    }
+
+    /// How far in a corner's `row` (from the window's edge) starts, for a
+    /// corner of radius `r`.
+    pub(super) fn corner_inset(r: u32, row: u32) -> u32 {
+        let r = r as f32;
+        let dy = r - row as f32 - 0.5;
+        (r - (r * r - dy * dy).max(0.0).sqrt()).ceil().min(r) as u32
     }
 
     #[cfg(test)]
@@ -1158,37 +1142,6 @@ mod theme_tests {
             let i = (y * image.width + x) as usize;
             image.pixels[i] != blank.pixels[i]
         }));
-    }
-
-    #[test]
-    fn slider_hit_testing_follows_the_rendered_grid() {
-        let panel = Panel {
-            columns: 76,
-            rows: vec![
-                Row { band: Band::Title, spans: vec![] },
-                Row { band: Band::Rule, spans: vec![] },
-                Row {
-                    band: Band::Slider { selected: true, start: 34, end: 57, mark: u16::MAX },
-                    spans: vec![],
-                },
-            ],
-        };
-        for (width, height) in [(1280, 720), (1920, 1080), (3840, 2160), (3440, 1440)] {
-            let output = (width, height);
-            let s = scale(&panel, width, height);
-            let image = raster(&panel, Look::menu(s));
-            let look = Look::menu(s);
-            let x = (look.margin + 57 * CELL_W) * s;
-            let y = (1 + look.title + look.rule + look.row / 2) * s;
-            assert_eq!(image.pixels[(y * image.width + x) as usize], palette().fg);
-            let u = ((width - image.width) / 2 + x) as f32 / width as f32;
-            let v = ((height - image.height) / 2 + y) as f32 / height as f32;
-            let column = slider_column(&panel, output, [u, v], false).unwrap();
-            assert!((column - 57.0).abs() < 0.001);
-            assert_eq!(slider_column(&panel, output, [u, 0.0], false), None);
-            assert_eq!(slider_column(&panel, output, [u, 0.0], true), Some(column));
-        }
-        assert_eq!(slider_column(&panel, (800, 600), [0.5; 2], true), None);
     }
 
     #[test]

@@ -3,7 +3,8 @@
 //! with Moonshine. Where the files are missing the menu falls back to the
 //! overlay's own pixel font (`super::font`) at a matching size.
 
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
 
@@ -99,6 +100,80 @@ fn draw_pixel_font(text: &str, x: f32, baseline: f32, size: f32, put: &mut impl 
             }
         }
     }
+}
+
+/// A glyph's coverage as 8-bit alpha, positioned from its origin on the
+/// baseline: `left` and `top` are the bitmap's corner (top negative above
+/// the baseline).
+pub(super) struct Bitmap {
+    pub(super) w: i32,
+    pub(super) h: i32,
+    pub(super) left: i32,
+    pub(super) top: i32,
+    pub(super) cover: Vec<u8>,
+}
+
+/// Whether the system font is there (else text is the pixel font's).
+pub(super) fn available() -> bool {
+    faces().is_some()
+}
+
+/// Positions of a text's glyphs, each as its character and its x from the
+/// left edge (kerning included), and the total advance.
+pub(super) fn run(text: &str, size: f32, bold: bool, mut each: impl FnMut(char, f32)) -> f32 {
+    let Some(f) = faces() else {
+        let advance = size * 0.6;
+        for (n, c) in text.chars().enumerate() {
+            each(c, n as f32 * advance);
+        }
+        return text.chars().count() as f32 * advance;
+    };
+    let font = pick(f, bold).as_scaled(PxScale::from(size));
+    let mut at = 0.0;
+    let mut before = None;
+    for c in text.chars() {
+        let id = font.glyph_id(c);
+        if let Some(b) = before {
+            at += font.kern(b, id);
+        }
+        each(c, at);
+        at += font.h_advance(id);
+        before = Some(id);
+    }
+    at
+}
+
+type Key = (char, u32, bool, u8);
+
+/// The glyph `c` at `size`, its origin a quarter pixel step (`sub` 0..4)
+/// right of a whole pixel; kept once rastered, so a frame's text is blits.
+pub(super) fn bitmap(c: char, size: f32, bold: bool, sub: u8) -> Option<Arc<Bitmap>> {
+    static CACHE: OnceLock<Mutex<HashMap<Key, Option<Arc<Bitmap>>>>> = OnceLock::new();
+    let key = (c, (size * 8.0).round() as u32, bold, sub);
+    let mut cache = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() > 4096 {
+        cache.clear();
+    }
+    cache
+        .entry(key)
+        .or_insert_with(|| {
+            let f = faces()?;
+            let font = pick(f, bold);
+            let id = font.glyph_id(c);
+            let glyph = id.with_scale_and_position(PxScale::from(size), point(f32::from(sub) / 4.0, 0.0));
+            let outline = font.outline_glyph(glyph)?;
+            let b = outline.px_bounds();
+            let (w, h) = ((b.max.x - b.min.x).ceil() as i32 + 1, (b.max.y - b.min.y).ceil() as i32 + 1);
+            let mut cover = vec![0u8; (w * h) as usize];
+            outline.draw(|x, y, v| {
+                let at = y as i32 * w + x as i32;
+                if (x as i32) < w && (y as i32) < h {
+                    cover[at as usize] = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                }
+            });
+            Some(Arc::new(Bitmap { w, h, left: b.min.x.floor() as i32, top: b.min.y.floor() as i32, cover }))
+        })
+        .clone()
 }
 
 #[cfg(test)]
