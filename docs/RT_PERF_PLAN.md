@@ -81,3 +81,15 @@ Moving objects defeat it frame to frame, which is why the counters (changed shar
 
 Run the A/B in `PERF_TEST_CHECKLIST.md` ("RT scheduler"). Evidence order: counters first (`rt_tlas_skipped /
 rt_tlas_asked`, changed share), then `p99_ms` and `rt_us`, then screenshots for identical shadows.
+
+## 6. Status (resume here)
+
+Done: TLAS skip (`LARP_RT_TLAS_SKIP`), counters (`rt_inst`, `rt_inst_changed`, `rt_tlas_asked`, `rt_tlas_skipped`, `rt_blas_repeat`), `refit_budget` policy (tested, unwired).
+
+Next, in order, each blocked on the baseline counters from the checklist ("RT scheduler") unless noted:
+1. Scratch/decode pooling: `buffer()` makes a committed/heap buffer per call for decoded inputs, instance tables and layer scratch, kept by the list (`l.keep`). A pool needs a retire point (`host::retire`) so a buffer returns only after its list ran; write that with a unit test on the pool's size classes first (no GPU needed).
+2. BLAS dedup/reuse: needs `rt_blas_repeat` > 0 in the baseline; a CPU hash cannot see GPU-written vertices.
+3. Cadence wiring (`refit_budget`): needs full-size placement for promoted updates (`placed`, `C_LARGER`).
+4. Instance culling before TLAS build: needs the pass range from the title's dispatch; no evidence yet that culling helps beyond skip.
+5. Traversal flags, async compute overlap, SER: see section 3 items 6-8; evidence first.
+6. Correctness bugs (section 4): need screenshots.
