@@ -269,6 +269,40 @@ impl Drop for RunningCallbackGuard {
     }
 }
 
+thread_local! {
+    /// The queues (their accounting, by address) whose tasks this thread is
+    /// running now, one entry per nesting level.
+    static INSIDE: std::cell::RefCell<Vec<*const QueueAccounting>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Marks the calling thread as running a task of one queue (larpcity/larp #3693).
+struct InsideTask(*const QueueAccounting);
+
+impl InsideTask {
+    fn enter(accounting: &Arc<QueueAccounting>) -> Self {
+        let key = Arc::as_ptr(accounting);
+        INSIDE.with(|v| v.borrow_mut().push(key));
+        Self(key)
+    }
+
+    /// How many tasks of this queue the calling thread is running.
+    fn depth(accounting: &Arc<QueueAccounting>) -> usize {
+        let key = Arc::as_ptr(accounting);
+        INSIDE.with(|v| v.borrow().iter().filter(|k| **k == key).count())
+    }
+}
+
+impl Drop for InsideTask {
+    fn drop(&mut self) {
+        INSIDE.with(|v| {
+            let mut v = v.borrow_mut();
+            if let Some(i) = v.iter().rposition(|k| *k == self.0) {
+                v.remove(i);
+            }
+        });
+    }
+}
+
 /// A task bound to the [`Queue`] it was submitted through via its independent
 /// [`QueueAccounting`] token.
 struct ScheduledTask {
@@ -287,7 +321,11 @@ impl ScheduledTask {
 
     fn run(self, canceled: bool) {
         let Self { task, work } = self;
+        // The calling thread is inside a task of this queue for the run, so a
+        // `XTaskQueueTerminate(wait = true)` from the task need not wait for it.
+        let _inside = InsideTask::enter(work.accounting());
         task.run(canceled);
+        drop(_inside);
         drop(work);
     }
 }
@@ -754,12 +792,15 @@ pub fn XTaskQueueTerminate(
         task.run(true);
     }
     accounting.dispatch_pending_termination_callbacks();
+    // The caller's own tasks of this queue count as outstanding until they
+    // return, which cannot happen while it waits here: wait for the others.
+    let own = InsideTask::depth(&accounting);
     let sync_cb = {
         let term = lock(&accounting.term);
         let mut term = accounting
             .term_cv
             .wait_while(term, |t| {
-                t.outstanding > 0 || t.running_callbacks > 0 || !t.pending_callbacks.is_empty()
+                t.outstanding > own || t.running_callbacks > 0 || (own == 0 && !t.pending_callbacks.is_empty())
             })
             .unwrap_or_else(|e| e.into_inner());
         term_cb.map(|cb| {
@@ -1891,6 +1932,40 @@ mod tests {
         XTaskQueueCloseHandle(block.queue);
         assert!(weak.upgrade().is_none());
         counts.check(0, 1);
+    }
+
+    #[test]
+    fn terminate_with_wait_from_a_task_of_the_queue_returns() {
+        struct Ctx {
+            queue: *const Queue,
+            result: AtomicUsize,
+            terminated: AtomicUsize,
+        }
+        extern "system" fn term_cb(ctx: *mut c_void) {
+            // SAFETY: `Ctx` outlives the test's dispatch.
+            unsafe { &*ctx.cast::<Ctx>() }.terminated.fetch_add(1, Ordering::SeqCst);
+        }
+        extern "system" fn task(ctx: *mut c_void, _canceled: bool) {
+            // SAFETY: `Ctx` outlives the test's dispatch.
+            let ctx = unsafe { &*ctx.cast::<Ctx>() };
+            let hr = XTaskQueueTerminate(ctx.queue, true, ctx as *const Ctx as *mut c_void, Some(term_cb));
+            ctx.result.store(hr as u32 as usize + 1, Ordering::SeqCst);
+        }
+        let q = manual_queue();
+        let ctx = Arc::new(Ctx { queue: q, result: AtomicUsize::new(0), terminated: AtomicUsize::new(0) });
+        let raw = Arc::as_ptr(&ctx).cast_mut().cast();
+        assert_eq!(XTaskQueueSubmitDelayedCallback(q, WORK, 0, raw, Some(task)), S_OK);
+        // A thread of its own so a hang fails the test instead of stopping it.
+        let queue = q as usize;
+        let dispatcher = std::thread::spawn(move || XTaskQueueDispatch(queue as *const Queue, WORK, 2_000));
+        let started = Instant::now();
+        while ctx.result.load(Ordering::SeqCst) == 0 && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(ctx.result.load(Ordering::SeqCst), S_OK as u32 as usize + 1, "terminate from its own task hung");
+        assert_eq!(ctx.terminated.load(Ordering::SeqCst), 1);
+        assert!(dispatcher.join().unwrap());
+        XTaskQueueCloseHandle(q);
     }
 
     #[test]

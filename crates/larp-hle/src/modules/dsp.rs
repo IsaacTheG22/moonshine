@@ -29,6 +29,7 @@ use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
 use std::sync::mpsc::{Sender, channel};
+use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 use super::xasync::E_INVALIDARG;
@@ -81,6 +82,17 @@ pub struct Stream {
     /// `None` for every other stream, whose output is silence.
     conv: Mutex<Option<conv::Convolver>>,
     spare: Mutex<Vec<Vec<f32>>>,
+}
+
+/// The addresses of the streams that are live (activated, not yet
+/// deactivated). `XDspDeactivate` retires an address under this lock before it
+/// touches the stream, so a repeated or stale call is refused instead of
+/// freeing the stream twice and taking the count of another stream
+/// (larpcity/larp #6628).
+static LIVE: Mutex<Option<HashSet<usize>>> = Mutex::new(None);
+
+fn live() -> std::sync::MutexGuard<'static, Option<HashSet<usize>>> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 const MAX_IN_FLIGHT: u32 = 2;
@@ -590,7 +602,9 @@ pub extern "system" fn XDspActivate(
     // SAFETY: checked non-null.
     unsafe {
         status.write(new.status.get().cast_const());
-        stream.write(Box::into_raw(new));
+        let raw = Box::into_raw(new);
+        live().get_or_insert_with(HashSet::new).insert(raw as usize);
+        stream.write(raw);
     }
     S_OK
 }
@@ -599,14 +613,23 @@ pub extern "system" fn XDspDeactivate(stream: *mut Stream) -> HRESULT {
     if stream.is_null() {
         return E_INVALIDARG;
     }
+    // Live to retired exactly once; a stream this has not made or has
+    // already retired is refused before it is dereferenced.
+    let was_live = live().as_mut().is_some_and(|set| set.remove(&(stream as usize)));
+    if !was_live {
+        tracing::warn!("audio DSP: deactivate of a stream that is not live (refused)");
+        return E_INVALIDARG;
+    }
     // Wait for any in-flight worker block before freeing the stream.
-    // SAFETY: made by `XDspActivate`, not yet deactivated.
+    // SAFETY: made by `XDspActivate`, retired from `LIVE` just now, so this
+    // call alone frees it.
     wait_until_none(unsafe { &(*stream).in_flight }, "audio DSP: deactivate");
     // SAFETY: made by `XDspActivate`; deactivated once.
     let stream = unsafe { Box::from_raw(stream) };
     // SAFETY: the connection outlives its streams.
     let dsp = unsafe { &*stream.dsp };
-    *dsp.active.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+    let mut active = dsp.active.lock().unwrap_or_else(|e| e.into_inner());
+    *active = active.saturating_sub(1);
     S_OK
 }
 
@@ -740,5 +763,47 @@ pub(crate) fn module() -> HleModule {
             hle_export!(XDspDeactivate),
             hle_export!(XDspSubmitCommand),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn connect(max: u32) -> *mut Dsp {
+        let base = Box::leak(vec![0u8; 0x1_0000].into_boxed_slice());
+        let mut dsp = std::ptr::null_mut();
+        assert_eq!(
+            XDspConnectWithMaximumStreamLimit(base.as_mut_ptr().cast(), 0x1_0000, 1, max, 2, &mut dsp),
+            S_OK
+        );
+        dsp
+    }
+
+    fn activate(dsp: *mut Dsp) -> *mut Stream {
+        let desc = StreamDesc { kind: 0, options: 0, frames: 0x200, channels: 1, ir_floats: 0, ir: std::ptr::null() };
+        let (mut status, mut stream) = (std::ptr::null(), std::ptr::null_mut());
+        assert_eq!(XDspActivate(dsp, &desc, &mut status, &mut stream), S_OK);
+        stream
+    }
+
+    #[test]
+    fn a_repeated_deactivate_is_refused_and_leaves_the_other_stream_live() {
+        let dsp = connect(2);
+        let (a, b) = (activate(dsp), activate(dsp));
+        assert_eq!(XDspDeactivate(a), S_OK);
+        assert_eq!(XDspDeactivate(a), E_INVALIDARG);
+        // SAFETY: `dsp` is live until disconnected below.
+        assert_eq!(*unsafe { &*dsp }.active.lock().unwrap(), 1);
+        assert_eq!(XDspDeactivate(b), S_OK);
+        assert_eq!(*unsafe { &*dsp }.active.lock().unwrap(), 0);
+        assert_eq!(XDspDisconnect(dsp), S_OK);
+    }
+
+    #[test]
+    fn a_pointer_the_dsp_never_made_is_refused() {
+        let mut fake = 0u64;
+        assert_eq!(XDspDeactivate((&raw mut fake).cast()), E_INVALIDARG);
+        assert_eq!(XDspDeactivate(std::ptr::null_mut()), E_INVALIDARG);
     }
 }
