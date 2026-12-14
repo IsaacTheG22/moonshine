@@ -245,9 +245,9 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'subrenderWorkers',
     label: 'Rendering threads',
-    description: 'CPU threads used for rendering. Choose 5 to 8.',
+    description: 'CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.',
     control: 'select',
-    choices: pairChoices('5', '6', '7', '8'),
+    choices: [['0', 'Auto'], ...pairChoices('5', '6', '7', '8')],
   },
   {
     key: 'dlssPreset',
@@ -476,6 +476,7 @@ export const graphicsTabFields: string[] = [
   'menu_animations',
   'menu_scale',
   'menu_opacity',
+  'menu_fps',
   'skip_intro',
   'hidePipelineBanner',
 ]

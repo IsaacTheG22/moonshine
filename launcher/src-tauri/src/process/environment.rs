@@ -404,11 +404,12 @@ pub(super) fn build(
         child.env("LARP_OWNED", owned.join(","));
     }
 
+    // 0 is Auto: leave the variable unset and the runtime scales the recording
+    // threads to the CPU (6 on 4C/8T and 6C/12T, up to 8 on 16 threads).
+    if launch.subrender_workers != 0 {
+        child.env("LARP_SUBRENDER_WORKERS", launch.subrender_workers.to_string());
+    }
     child
-        .env(
-            "LARP_SUBRENDER_WORKERS",
-            launch.subrender_workers.to_string(),
-        )
         .env(
             "LARP_LAZY_PIPELINES",
             if launch.lazy_pipelines { "1" } else { "0" },

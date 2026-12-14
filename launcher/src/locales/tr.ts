@@ -1351,5 +1351,7 @@ export default {
   "Skip intro": "Girişi atla",
   "Menu animations": "Menü animasyonları",
   "Menu size": "Menü boyutu",
-  "Menu surface opacity": "Menü yüzeyi opaklığı"
+  "Menu surface opacity": "Menü yüzeyi opaklığı",
+  "Menu frame rate": "Menü kare hızı",
+  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "Oluşturma için kullanılan CPU iş parçacıkları. Otomatik işlemcinize göre 6 ile 8 arasını seçer; 5 oyunu olduğu gibi bırakır."
 } satisfies Record<string, string>

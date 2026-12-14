@@ -1351,5 +1351,7 @@ export default {
   "Skip intro": "Pular intro",
   "Menu animations": "Animações do menu",
   "Menu size": "Tamanho do menu",
-  "Menu surface opacity": "Opacidade das superfícies do menu"
+  "Menu surface opacity": "Opacidade das superfícies do menu",
+  "Menu frame rate": "Taxa de quadros do menu",
+  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "Threads de CPU usadas na renderização. Auto escolhe de 6 a 8 conforme o processador; 5 deixa o jogo como está."
 } satisfies Record<string, string>

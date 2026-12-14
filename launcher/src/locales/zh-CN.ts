@@ -1548,5 +1548,7 @@ export default {
   "Skip intro": "跳过开场",
   "Menu animations": "菜单动画",
   "Menu size": "菜单大小",
-  "Menu surface opacity": "菜单表面不透明度"
+  "Menu surface opacity": "菜单表面不透明度",
+  "Menu frame rate": "菜单帧率",
+  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "用于渲染的 CPU 线程数。自动会按处理器选择 6 到 8；5 保持游戏原样。"
 } satisfies Record<string, string>

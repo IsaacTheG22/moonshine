@@ -1604,5 +1604,7 @@ export default {
   "Skip intro": "Пропустить заставку",
   "Menu animations": "Анимации меню",
   "Menu size": "Размер меню",
-  "Menu surface opacity": "Непрозрачность поверхностей меню"
+  "Menu surface opacity": "Непрозрачность поверхностей меню",
+  "Menu frame rate": "Частота кадров меню",
+  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "Потоки ЦП для отрисовки. Авто выбирает от 6 до 8 под ваш процессор; 5 оставляет игру без изменений."
 } satisfies Record<string, string>

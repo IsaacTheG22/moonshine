@@ -1351,5 +1351,7 @@ export default {
   "Skip intro": "تخطي المقدمة",
   "Menu animations": "حركات القائمة",
   "Menu size": "حجم القائمة",
-  "Menu surface opacity": "عتامة سطح القائمة"
+  "Menu surface opacity": "عتامة سطح القائمة",
+  "Menu frame rate": "معدل إطارات القائمة",
+  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "خيوط المعالج المستخدمة للعرض. يختار تلقائي من 6 إلى 8 حسب معالجك؛ 5 يترك اللعبة كما هي."
 } satisfies Record<string, string>
