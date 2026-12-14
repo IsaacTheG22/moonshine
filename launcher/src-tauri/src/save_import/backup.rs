@@ -172,6 +172,13 @@ pub(crate) fn before_update(base: &Path, version: &str) -> Result<()> {
         return Ok(());
     }
     let title = crate::config::absolute(&dir)?.join(TITLE);
+    // A saves folder that is a junction or symlink (shared between runners) is
+    // not followed and not backed up, and must not stop the update
+    // (skuza-oss/vodka #2387).
+    if matches!(fs::symlink_metadata(title.join("saves")), Ok(meta) if super::linked(&meta)) {
+        eprintln!("Saves at {} are a link: skipping the backup before the update", title.join("saves").display());
+        return Ok(());
+    }
     if regular_directory(&title.join("saves"))? {
         crate::config::data_dir(&dir)?;
         snapshot(&title, Reason::Update(version.into()))?;
