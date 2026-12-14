@@ -89,7 +89,14 @@ Not re-applied: they did not apply cleanly on v0.7.2 (it rewrote or already cont
 - Port upstream PR #1780: Cache runtime compute pipelines during Balanced and Full shader preparation (@v8816)
 - Port upstream PR #1542: Preserve AMD refit flags and reuse cached lists for texture barriers (@hodenbaer)
 
-Reverted after applying: #1628 (v0.7.2 handles thick 3D slabs), #1797 (AMD only; removed a v0.7.2 use of the non-uniform-index policy), #1532 (dead code), #1285 and #1208 (duplicated v0.7.2 water and LanePairs table entries; their tests failed), #1562 (its shader tests fail when merged, as before).
+Reverted after applying (reason each):
+
+- #1628 clouds per depth slab: v0.7.2's `larp-formats` already handles thick 3D slabs; the port conflicted with it and left dead code.
+- #1797 RDNA 2 mosaic fix: AMD only, and it removed a v0.7.2 use of the non-uniform-index policy (dead-code warnings).
+- #1532 alias views / isolated R11 targets: left `AliasPolicy::sharing` unused after merging with v0.7.2's pool code.
+- #1285 water reflections at Ultra GI: duplicated water table entries that v0.7.2 has; six `by_hash` water tests failed.
+- #1208 LanePairs for remaining ShadowRenderTiled shaders: v0.7.2 already lists the same programs in `WHOLE`; `tables_name_each_program_once` failed on the duplicates.
+- #1562 water resolve gating: its shader tests fail when merged (as on the earlier tree).
 
 ## larpcity/larp cherry-picks
 
