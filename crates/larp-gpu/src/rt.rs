@@ -657,6 +657,57 @@ fn buffer(size: u64, state: D3D12_RESOURCE_STATES, what: &'static str) -> Option
     }
 }
 
+/// `LARP_RT_SCRATCH_POOL=1`: the layer's own build scratch comes from a size-class pool
+/// (`crate::rtpool`) instead of a new buffer per call. Off by default, unmeasured.
+fn scratch_pool_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| matches!(std::env::var("LARP_RT_SCRATCH_POOL").as_deref().map(str::trim), Ok("1" | "on" | "true")))
+}
+
+static SCRATCH_POOL: Mutex<Option<crate::rtpool::Pool<ID3D12Resource>>> = Mutex::new(None);
+
+fn scratch_pool() -> std::sync::MutexGuard<'static, Option<crate::rtpool::Pool<ID3D12Resource>>> {
+    SCRATCH_POOL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A pooled buffer on its way back: its drop gives it to the pool.
+struct Back(Option<(u64, ID3D12Resource)>);
+
+impl Drop for Back {
+    fn drop(&mut self) {
+        if let Some((class, buffer)) = self.0.take() {
+            let mut pool = scratch_pool();
+            drop(pool.get_or_insert_with(Default::default).give(class, buffer));
+        }
+    }
+}
+
+/// Held by the list that uses a pooled buffer: dropped when the list is reset, it retires the
+/// buffer, which reaches the pool only when every running submission has finished.
+struct Hold(Option<(u64, ID3D12Resource)>);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        crate::host::retire(Back(self.0.take()));
+    }
+}
+
+/// A scratch buffer of at least `size` bytes in unordered access, and with the pool on the
+/// hold that returns it.
+fn scratch_buffer(size: u64) -> Option<(ID3D12Resource, Option<Hold>)> {
+    const UAV: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    if !scratch_pool_on() {
+        return buffer(size, UAV, "ray tracing scratch").map(|b| (b, None));
+    }
+    let class = crate::rtpool::class_of(size);
+    let taken = scratch_pool().get_or_insert_with(Default::default).take(size);
+    let b = match taken {
+        Some(b) => b,
+        None => buffer(class, UAV, "ray tracing scratch (pooled)")?,
+    };
+    Some((b.clone(), Some(Hold(Some((class, b))))))
+}
+
 // ---- counts ----
 
 static TIER: AtomicU64 = AtomicU64::new(0);
@@ -4987,15 +5038,21 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     }
     // The layer's scratch, for a rehydrate call's builds.
     SCRATCH_MOST.fetch_max(scratch_len, Ordering::Relaxed);
+    let mut scratch_hold = None;
     let scratch = if scratch_len == 0 {
         None
     } else {
-        let Some(scratch) = buffer(scratch_len, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "ray tracing scratch") else {
+        let Some((scratch, hold)) = scratch_buffer(scratch_len) else {
             // Dropping the unattached recording cancels exactly these builds.
             return finish_preparation();
         };
+        scratch_hold = hold;
         Some(scratch)
     };
+    if let Some(hold) = scratch_hold {
+        // Returned to the pool once the list is reset and its submissions have finished.
+        l.hold(Box::new(hold));
+    }
     l.hold(Box::new(access));
     l.note_rt_write();
     let mut instances_prepared = InstanceBatch::default();

@@ -20,6 +20,7 @@ mod submitahead;
 pub mod framewaits;
 mod benchlog;
 mod rtdiag;
+mod rtpool;
 mod rtsched;
 mod growth;
 mod memgov;
