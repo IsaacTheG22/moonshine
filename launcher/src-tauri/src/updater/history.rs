@@ -165,7 +165,7 @@ pub fn previous_releases() -> Result<Vec<UpdateInfo>> {
 
 // The checksum authenticates the ZIP against the release metadata. Check the
 // actual payload as well to catch mislabelled or mixed release artifacts.
-fn build_stamp(exe: &[u8]) -> Result<&[u8]> {
+pub(super) fn build_stamp(exe: &[u8]) -> Result<&[u8]> {
     ensure!(exe.starts_with(b"MZ"), "Not a Moonshine executable");
     let mut stamp = None;
     // The runtime embeds `MOONSHINE-BUILD-ID:` and the launcher `Moonshine-BUILD-ID:`:

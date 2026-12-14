@@ -215,7 +215,7 @@ pub(crate) fn check_nvprofile(facts: &Facts, exe: &Path, root: &Path) -> Option<
 pub(crate) fn nvprofile_check(code: Option<i32>) -> Check {
     let title = "NVIDIA shader cache profile";
     match code {
-        Some(0) => Check::new("nvprofile", title, Status::Ok, "The driver's shader heap is raised for vodka.exe (fewer 0x887A0005 device resets)."),
+        Some(0) => Check::new("nvprofile", title, Status::Ok, "The driver's shader heap is raised for moonshine.exe (fewer 0x887A0005 device resets)."),
         Some(2) => Check::new("nvprofile", title, Status::Warn, "The driver's shader heap is at its default 512 MB: 8 GB cards can hit 0x887A0005 device resets.")
             .fix("Apply NVIDIA profile", true, false),
         _ => Check::new("nvprofile", title, Status::Info, "Could not be checked."),
@@ -322,7 +322,7 @@ pub(crate) fn check_gpu_preference(facts: &Facts, exe: &Path) -> Option<Check> {
 }
 
 pub(crate) fn gpu_pref_check(value: Option<&str>) -> Check {
-    let title = "GPU used by vodka.exe";
+    let title = "GPU used by moonshine.exe";
     let Some(value) = value else {
         return Check::new("gpupref", title, Status::Info, "Could not be checked.");
     };
@@ -420,7 +420,7 @@ pub(crate) fn check_controllers(procs: &[String]) -> Check {
             "remappers",
             title,
             Status::Ok,
-            "None running. If buttons still feel swapped, turn off Steam Input for VODKA (when added to Steam) and the controller's own remap app (e.g. SCUF).",
+            "None running. If buttons still feel swapped, turn off Steam Input for Moonshine (when added to Steam) and the controller's own remap app (e.g. SCUF).",
         )
     } else {
         Check::new(
@@ -428,7 +428,7 @@ pub(crate) fn check_controllers(procs: &[String]) -> Check {
             title,
             Status::Warn,
             format!(
-                "{} running: it can swap triggers and bumpers or send each button twice. Close it while playing (VODKA reads Xbox, PlayStation and most pads directly).",
+                "{} running: it can swap triggers and bumpers or send each button twice. Close it while playing (Moonshine reads Xbox, PlayStation and most pads directly).",
                 found.join(", ")
             ),
         )
@@ -577,7 +577,7 @@ pub(crate) fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
         }
         SetupFix::GpuPref(exe) => {
             set_gpu_pref_high(exe).context("Windows refused the GPU preference.")?;
-            Ok("vodka.exe now runs on the High performance GPU.".into())
+            Ok("moonshine.exe now runs on the High performance GPU.".into())
         }
         SetupFix::Shaders => crate::pcsetup::shaders::clean_shaders(config, root),
     }

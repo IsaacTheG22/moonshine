@@ -65,7 +65,7 @@ function graphicsSnapshot(): string {
     .map(key => key in state.config.launch ? state.config.launch[key as keyof LaunchOptions] : settingValue(key)))
 }
 
-const snapshotKey = 'vodka.graphicsPreset'
+const snapshotKey = 'moonshine.graphicsPreset'
 let snapshot: string | null = null
 function matchesPreset({ launch, settings }: GraphicsPreset): boolean {
   if (state.hardwarePending) return false

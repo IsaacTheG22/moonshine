@@ -216,65 +216,7 @@ impl Default for Config {
 
 impl Config {
     pub fn initial(base: &Path) -> Self {
-        let from_env = |key| {
-            env::var_os(key)
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-        };
-        let cwd = env::current_dir().ok();
-        let launcher = env::current_exe().ok();
-        let beside = launcher.as_deref().and_then(Path::parent);
-        let game_dir = from_env("LARP_GAME_DIR")
-            .or_else(|| {
-                [cwd.as_deref(), beside, beside.and_then(Path::parent)]
-                    .into_iter()
-                    .flatten()
-                    .find(|dir| dir.join(GAME_EXE).is_file())
-                    .map(Path::to_owned)
-            })
-            .unwrap_or_default();
-        let larp_exe = [beside, cwd.as_deref(), Some(game_dir.as_path())]
-            .into_iter()
-            .flatten()
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .flat_map(|dir| {
-                [
-                    dir.join("moonshine.exe"),
-                    dir.join("bin").join("moonshine.exe"),
-                    dir.join("larp.exe"),
-                    dir.join("bin").join("larp.exe"),
-                ]
-            })
-            .find(|file| file.is_file())
-            .unwrap_or_default();
-        let bindings = from_env("LARP_MNK_BINDINGS").unwrap_or_else(|| {
-            let file = game_dir.join("bindings.ini");
-            if file.is_absolute() && file.is_file() {
-                file
-            } else {
-                PathBuf::new()
-            }
-        });
-        let data_dir = from_env("LARP_DATA_DIR")
-            .or_else(|| existing_subdir(&game_dir, "data"))
-            .or_else(|| beside.and_then(|dir| existing_subdir(dir, "data")))
-            .unwrap_or_else(|| base.join("data"));
-        // A portable install keeps its cache beside the launcher (#709).
-        let cache_dir = from_env("LARP_CACHE_DIR")
-            .or_else(|| beside.and_then(|dir| existing_subdir(dir, "cache")))
-            .unwrap_or_else(|| base.join("cache"));
-        Self {
-            paths: Paths {
-                game_dir,
-                larp_exe,
-                data_dir,
-                bindings,
-                cache_dir,
-                shader_replace: from_env("LARP_SHADER_REPLACE").unwrap_or_default(),
-                mods_dir: PathBuf::new(),
-            },
-            ..Self::default()
-        }
+        crate::platform::initial(base)
     }
 
     /// Read saved settings without migrating anything. Updates use this while they
@@ -476,16 +418,28 @@ pub fn data_dir(path: &Path) -> Result<PathBuf> {
     Ok(dir)
 }
 
-pub fn is_launcher_exe(path: &Path) -> bool {
-    let by_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| {
-            n.eq_ignore_ascii_case("moonshine-launcher.exe")
-                || n.eq_ignore_ascii_case("larp-launcher.exe")
-        });
-    if by_name {
-        return true;
+/// A custom runner may have any name, including in the title directory.
+/// Check both the saved name and the file it points at before launching (#1456).
+pub fn validate_runner_target(path: &Path) -> Result<()> {
+    let resolved = path.canonicalize().ok();
+    check_runner_names(path, resolved.as_deref())
+}
+
+fn check_runner_names(path: &Path, resolved: Option<&Path>) -> Result<()> {
+    const LAUNCHER: &str =
+        "That is the launcher itself. Check the Moonshine core in Settings → Folders.";
+    for candidate in std::iter::once(path).chain(resolved) {
+        if let Some(name) = candidate.file_name() {
+            ensure!(
+                !name.eq_ignore_ascii_case(GAME_EXE),
+                "Check the Moonshine core in Settings → Folders."
+            );
+            ensure!(
+                !name.eq_ignore_ascii_case("moonshine-launcher.exe")
+                    && !name.eq_ignore_ascii_case("larp-launcher.exe"),
+                LAUNCHER
+            );
+        }
     }
     if let Some(given) = resolved
         && let Ok(current) = env::current_exe().and_then(|p| p.canonicalize())
@@ -509,11 +463,7 @@ pub fn validate_path(key: &str, path: &Path) -> Result<()> {
                     && path
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")),
-                "Select the Moonshine executable (moonshine.exe)"
-            );
-            ensure!(
-                !is_launcher_exe(path),
-                "That is the launcher itself (moonshine-launcher.exe). Select moonshine.exe instead."
+                "Check the Moonshine core in Settings → Folders."
             );
             validate_runner_target(path)?;
         }
@@ -587,12 +537,12 @@ mod tests {
     fn runner_check_uses_both_selected_and_resolved_names() {
         let alias = Path::new("custom-runner.exe");
         let game = Path::new(GAME_EXE);
-        let launcher = Path::new("VODKA-Launcher.exe");
+        let launcher = Path::new("Moonshine-Launcher.exe");
         assert!(check_runner_names(alias, Some(game)).is_err());
         assert!(check_runner_names(game, Some(alias)).is_err());
         assert!(check_runner_names(alias, Some(launcher)).is_err());
         assert!(check_runner_names(launcher, None).is_err());
-        assert!(check_runner_names(alias, Some(Path::new("vodka.exe"))).is_ok());
+        assert!(check_runner_names(alias, Some(Path::new("moonshine.exe"))).is_ok());
     }
 
     #[test]

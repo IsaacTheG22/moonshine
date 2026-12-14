@@ -11,7 +11,7 @@ const names = ['drawUpdateUi', 'showCheckResult', 'releaseSummary', 'showUpdate'
   'setUpdateEditingLocked', 'pickPath', 'changePath', 'savePath', 'flushPendingWrites', 'saveConfig', 'reportSaveFailure']
 const handlers = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
 assert.equal(handlers.length, names.length)
-const script = new Script(launcherScript("const laterKey = 'vodka.updateLater'\n" + handlers.map(node => node.getText()).join('\n')), { filename: 'launcher:updater' })
+const script = new Script(launcherScript("const laterKey = 'moonshine.updateLater'\n" + handlers.map(node => node.getText()).join('\n')), { filename: 'launcher:updater' })
 const releases = [{ latestVersion: '0.6.2', assetSize: 123 }, { latestVersion: '0.5.5' }]
 const core = 'F:\\fixture\\moonshine.exe'
 
@@ -193,7 +193,7 @@ test('user close stays available until files are being installed and returns on 
 
 test('a failed runner save cannot redirect a later update or unrelated write', async () => {
   const s = fixture()
-  const other = 'F:/other/vodka.exe'
+  const other = 'F:/other/moonshine.exe'
   const editing = s.changePath('larpExe', other)
   s.requests[0].resolve()
   await tick()

@@ -29,10 +29,10 @@ export const pathFields: PathFieldMeta[] = [
   },
   {
     key: 'larpExe',
-    label: 'Moonshine Core (moonshine.exe)',
-    shortLabel: 'moonshine.exe',
+    label: 'Moonshine core',
+    shortLabel: 'Moonshine core',
     ext: 'exe',
-    help: 'Path to moonshine.exe',
+    help: 'Path to the Moonshine core',
   },
   {
     key: 'dataDir',
@@ -473,6 +473,10 @@ export const graphicsTabFields: string[] = [
   'gamma',
   'perfOverlay',
   'panel_scale',
+  'menu_animations',
+  'menu_scale',
+  'menu_opacity',
+  'skip_intro',
   'hidePipelineBanner',
 ]
 

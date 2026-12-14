@@ -26,7 +26,7 @@ pub(crate) fn start_fixture<T>(mut start: impl FnMut() -> std::io::Result<T>) ->
 // Config discovery reads current_exe, cwd and environment. Run just this test
 // beside fixture files so parallel tests never see a modified environment.
 pub(crate) fn isolated(setup: impl FnOnce(&mut Command, &Path), check: impl FnOnce(&Path)) {
-    const FIXTURE: &str = "VODKA_LAUNCHER_CONTRACT_FIXTURE";
+    const FIXTURE: &str = "MOONSHINE_LAUNCHER_CONTRACT_FIXTURE";
     if let Some(root) = env::var_os(FIXTURE) {
         let root = PathBuf::from(root);
         assert_eq!(
@@ -77,7 +77,7 @@ fn empty_config_has_the_windows_wire_defaults() {
             "bindings": "", "shaderReplace": "", "modsDir": ""
         },
         "launch": {
-            "console": "series-s", "resolution": "default", "skipIntro": true,
+            "console": "series-s", "resolution": "default", "skipIntro": false,
             "streamBudget": null, "cardBudget": null, "keptMipsMb": null,
             "ultimateEdition": false, "viceCityPack": false,
             "dlssPreset": "default", "dlssInt8": "off", "rt": "hardware", "mipBias": null,
@@ -117,26 +117,26 @@ fn initial_paths_distinguish_working_directory_portable_and_base() {
                 }
             );
 
-            fs::write(install.join("vodka-portable.txt"), "").unwrap();
+            fs::write(install.join("moonshine-portable.txt"), "").unwrap();
             assert!(portable_directory(&install));
             assert!(!use_legacy_directory(&install, false));
             fs::create_dir(install.join("cache")).unwrap();
             fs::create_dir(install.join("data")).unwrap();
-            fs::write(install.join("vodka.exe"), "").unwrap();
+            fs::write(install.join("moonshine.exe"), "").unwrap();
             fs::write(install.join(GAME_EXE), "").unwrap();
             assert_eq!(initial().game_dir, install);
             assert_eq!(initial().data_dir, install.join("data"));
 
             fs::write(game.join(GAME_EXE), "").unwrap();
             fs::write(game.join("bindings.ini"), "").unwrap();
-            fs::write(game.join("vodka.exe"), "").unwrap();
+            fs::write(game.join("moonshine.exe"), "").unwrap();
             fs::create_dir(game.join("data")).unwrap();
             fs::create_dir(game.join("cache")).unwrap();
             assert_eq!(
                 initial(),
                 Paths {
                     game_dir: game.clone(),
-                    larp_exe: install.join("vodka.exe"),
+                    larp_exe: install.join("moonshine.exe"),
                     bindings: game.join("bindings.ini"),
                     data_dir: game.join("data"),
                     cache_dir: install.join("cache"),
@@ -201,18 +201,18 @@ fn migration_prefers_legacy_sibling_and_persists_repairs() {
     let file = root.join("launcher-config.json");
     let old = root.join("old");
     fs::create_dir(&old).unwrap();
-    fs::write(old.join("vodka.exe"), "").unwrap();
-    fs::write(root.join("vodka.exe"), "").unwrap();
+    fs::write(old.join("moonshine.exe"), "").unwrap();
+    fs::write(root.join("moonshine.exe"), "").unwrap();
     let mut paths = Paths {
         larp_exe: old.join("LARP.EXE"),
         ..Paths::default()
     };
     assert!(config::migrate_core_exe(&mut paths, Some(root)));
-    assert_eq!(paths.larp_exe, old.join("vodka.exe"));
+    assert_eq!(paths.larp_exe, old.join("moonshine.exe"));
     assert!(!config::migrate_core_exe(&mut paths, Some(root)));
     paths.larp_exe = old.join("missing.exe");
     assert!(config::migrate_core_exe(&mut paths, Some(root)));
-    assert_eq!(paths.larp_exe, root.join("vodka.exe"));
+    assert_eq!(paths.larp_exe, root.join("moonshine.exe"));
 
     for (workers, clamped) in [(1, 5), (99, 8)] {
         fs::write(
@@ -226,7 +226,7 @@ fn migration_prefers_legacy_sibling_and_persists_repairs() {
         )
         .unwrap();
         let loaded = Config::load(root).unwrap();
-        assert_eq!(loaded.paths.larp_exe, old.join("vodka.exe"));
+        assert_eq!(loaded.paths.larp_exe, old.join("moonshine.exe"));
         assert_eq!(loaded.language, "auto");
         assert_eq!(loaded.launch.game_language, "auto");
         assert_eq!(loaded.launch.rt, "hardware");
@@ -285,7 +285,7 @@ fn path_picker_contract_validates_type_extension_and_writable_ancestors() {
         GAME_EXE,
         "custom.EXE",
         "larp-launcher.exe",
-        "vodka-launcher.exe",
+        "moonshine-launcher.exe",
         "file.INI",
         "file.DLL",
     ] {
@@ -349,7 +349,7 @@ fn path_picker_contract_validates_type_extension_and_writable_ancestors() {
     }
     for name in [
         "larp-launcher.exe",
-        "vodka-launcher.exe",
+        "moonshine-launcher.exe",
         "file.INI",
         "missing.exe",
     ] {

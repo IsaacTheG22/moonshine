@@ -892,17 +892,6 @@ fn scan_enabled(text: &str) -> Option<bool> {
     })
 }
 
-/// Restores the default keybinds but keeps the on-disk `Enabled` switch: the
-/// Keybinds tab neither shows nor owns it, so a reset must not silently turn
-/// Moonshine's mouse and keyboard back on for TrueKeys / input-mod users.
-pub fn reset(path: &Path) -> Result<BindingsPayload> {
-    let mut defaults = Bindings::default();
-    if let Some(enabled) = scan_enabled(&settings::read_optional(path)?) {
-        defaults.enabled = enabled;
-    }
-    write_bindings(path, defaults, "")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

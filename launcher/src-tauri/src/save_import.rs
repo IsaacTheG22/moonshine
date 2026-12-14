@@ -525,7 +525,7 @@ fn import(
     let note = backup.as_ref().map_or_else(String::new, |b| {
         format!(
             " Your previous Moonshine saves were kept in {}.",
-            path.display()
+            b.path.display()
         )
     });
     Ok(Imported {
