@@ -77,6 +77,12 @@ struct FrameClock {
     configured_fps: Option<u32>,
     live: Option<(Duration, u64)>,
     mip_sample: Option<mip_limits::Sample>,
+    /// The menu's own frame rate (0: none, the scene's cap holds in menus too).
+    menu_fps: u32,
+    /// A menu or UI-only screen is up (set by the settings layer).
+    menu_open: bool,
+    /// The interval the title last asked for (the scene's), in microseconds.
+    scene_us: u32,
 }
 
 static CLOCK: Mutex<FrameClock> = Mutex::new(FrameClock {
@@ -84,6 +90,9 @@ static CLOCK: Mutex<FrameClock> = Mutex::new(FrameClock {
     configured_fps: None,
     live: None,
     mip_sample: None,
+    menu_fps: 0,
+    menu_open: false,
+    scene_us: 0,
 });
 static FRAME: AtomicU64 = AtomicU64::new(0);
 
@@ -101,6 +110,40 @@ pub fn apply_live_fps(fps: Option<u32>) {
 /// protection, but must not leave a configured cap behind.
 pub fn restore_title_fps(fps: Option<u32>) {
     clock().apply(None, fps, current());
+}
+
+/// Sets the frame rate used while a menu is open (`None` or 0: the scene's cap
+/// applies in menus as before). Takes hold at the next [`set_menu_open`].
+/// A hook for the settings layer (upstream larp #6686, vodka #1682).
+pub fn set_menu_fps(fps: Option<u32>) {
+    clock().menu_fps = fps.unwrap_or(0);
+}
+
+/// A menu opened (`true`) or closed (`false`): while open, and a menu frame
+/// rate is set, the clock runs at it; closed, the scene's interval returns.
+pub fn set_menu_open(open: bool) {
+    let mut clock = clock();
+    if std::mem::replace(&mut clock.menu_open, open) == open {
+        return;
+    }
+    let Some(us) = menu_interval_us(open, u64::from(clock.menu_fps), u64::from(clock.scene_us)) else {
+        return;
+    };
+    tracing::info!(open, interval_us = us, "frame interval: menu frame rate");
+    clock.restart(Duration::from_micros(us));
+}
+
+/// The interval to switch to when a menu opens or closes: `None` where nothing
+/// changes (no menu rate, or no scene interval known to go back to).
+fn menu_interval_us(open: bool, menu_fps: u64, scene_us: u64) -> Option<u64> {
+    if menu_fps == 0 {
+        return None;
+    }
+    if open {
+        Some((1_000_000 + menu_fps / 2) / menu_fps)
+    } else {
+        (scene_us != 0).then_some(scene_us)
+    }
 }
 
 impl FrameClock {
@@ -155,7 +198,13 @@ pub(crate) extern "system" fn set_interval(
 ) -> HRESULT {
     let interval = {
         let mut clock = clock();
-        let interval = clock.effective_interval_us(length, current());
+        if length != 0 {
+            clock.scene_us = length;
+        }
+        let interval = match menu_interval_us(clock.menu_open, u64::from(clock.menu_fps), 0) {
+            Some(us) => Duration::from_micros(us),
+            None => clock.effective_interval_us(length, current()),
+        };
         clock.restart(interval);
         interval
     };
@@ -419,5 +468,13 @@ mod tests {
         clock.apply(None, Some(40), 304);
         assert_eq!(clock.effective_interval_us(16_667, 304), Duration::from_millis(25));
         assert_eq!(clock.effective_interval_us(16_667, 309), SIXTIETH);
+    }
+
+    #[test]
+    fn menu_rate_switches_the_interval_and_goes_back() {
+        assert_eq!(menu_interval_us(true, 0, 25_000), None);
+        assert_eq!(menu_interval_us(true, 60, 25_000), Some(16_667));
+        assert_eq!(menu_interval_us(false, 60, 25_000), Some(25_000));
+        assert_eq!(menu_interval_us(false, 60, 0), None);
     }
 }
