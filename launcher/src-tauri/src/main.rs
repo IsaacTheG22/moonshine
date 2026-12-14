@@ -743,6 +743,7 @@ fn main() {
             runtime_status,
             runtimes::open_runtime_folder,
             first_run::resolve_game_path,
+            first_run::find_game_folders,
             install_runtimes,
             import_runtime,
             check_update,

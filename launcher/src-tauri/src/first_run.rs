@@ -39,6 +39,51 @@ pub(crate) fn resolve_game_path(path: PathBuf) -> Reply<(PathBuf, PathBuf)> {
     }
 }
 
+/// Folders that hold the game on this PC, best first: the Xbox app's default
+/// `XboxGames\<title>\Content`, then `Games\<title>` and a plain folder on the
+/// root of each drive. Only a folder with the game's exe counts. Read-only.
+#[tauri::command]
+pub async fn find_game_folders() -> Reply<Vec<PathBuf>> {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(windows)]
+        let drives: Vec<PathBuf> = ('A'..='Z')
+            .map(|d| PathBuf::from(format!("{d}:\\")))
+            .filter(|root| root.is_dir())
+            .collect();
+        #[cfg(not(windows))]
+        let drives: Vec<PathBuf> = Vec::new();
+        game_folders_under(&drives)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+pub(crate) fn game_folders_under(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let has_game = |dir: &Path| dir.join(crate::config::GAME_EXE).is_file();
+    let children = |dir: PathBuf| -> Vec<PathBuf> {
+        fs::read_dir(dir)
+            .map(|entries| entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_dir()).collect())
+            .unwrap_or_default()
+    };
+    let mut found = Vec::new();
+    for root in roots {
+        // XboxGames\<title>\Content, then the title folder itself.
+        for title in children(root.join("XboxGames")) {
+            for dir in [title.join("Content"), title] {
+                if has_game(&dir) && !found.contains(&dir) {
+                    found.push(dir);
+                }
+            }
+        }
+        for dir in children(root.join("Games")).into_iter().chain(children(root.clone())) {
+            if has_game(&dir) && !found.contains(&dir) {
+                found.push(dir);
+            }
+        }
+    }
+    found
+}
+
 fn inspect(path: &Path) -> Reply<Option<String>> {
     let (folder, file) = resolve_game_path(path.to_owned())?;
     Ok(image_version(&file).or_else(|| manifest_version(&folder)))
@@ -95,6 +140,27 @@ fn manifest_version(path: &Path) -> Option<String> {
 mod tests {
     use super::*;
     use crate::{Config, Launcher, load_bootstrap};
+
+    #[test]
+    fn the_game_is_found_in_the_xbox_games_folder_and_other_usual_places_only_with_its_exe() {
+        let temp = tempfile::tempdir().unwrap();
+        let drive = temp.path().to_owned();
+        let exe = crate::config::GAME_EXE;
+        let make = |dir: PathBuf, with: bool| {
+            fs::create_dir_all(&dir).unwrap();
+            if with {
+                fs::write(dir.join(exe), b"MZ").unwrap();
+            }
+            dir
+        };
+        let xbox = make(drive.join("XboxGames").join("Title").join("Content"), true);
+        make(drive.join("XboxGames").join("Empty").join("Content"), false);
+        let games = make(drive.join("Games").join("Title"), true);
+        let root = make(drive.join("Elsewhere"), true);
+        make(drive.join("Other"), false);
+        assert_eq!(game_folders_under(&[drive]), vec![xbox, games, root]);
+        assert!(game_folders_under(&[temp.path().join("missing")]).is_empty());
+    }
 
     #[test]
     fn only_a_missing_configuration_is_first_run() {

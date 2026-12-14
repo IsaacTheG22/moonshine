@@ -1566,5 +1566,8 @@ export default {
   "Menu size": "메뉴 크기",
   "Menu surface opacity": "메뉴 표면 불투명도",
   "Menu frame rate": "메뉴 프레임 레이트",
-  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "렌더링에 쓰는 CPU 스레드입니다. 자동은 프로세서에 맞춰 6~8개를 고르며, 5는 게임을 그대로 둡니다."
+  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "렌더링에 쓰는 CPU 스레드입니다. 자동은 프로세서에 맞춰 6~8개를 고르며, 5는 게임을 그대로 둡니다.",
+  "Find automatically": "자동으로 찾기",
+  "No game folder was found. Choose it by hand.": "게임 폴더를 찾지 못했습니다. 직접 선택하세요.",
+  "The folder found is not usable. Choose it by hand.": "찾은 폴더를 사용할 수 없습니다. 직접 선택하세요."
 } satisfies Record<string, string>

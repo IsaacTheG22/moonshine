@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core'
 import { renderRunnerSetup, requiredSetupFailure, runnerBlocked } from '../runner-settings'
 import type { ImportResult } from '../api/saves'
 import { backendText } from '../backend-text'
@@ -119,7 +120,7 @@ function pathStep(key: SetupPath, current: boolean): string {
     <button type="button" class="btn sm${done ? ' ghost' : ' primary'}" id="${game ? 'choose-game' : 'choose-core'}"
       data-onboard="${key}"${setupBlocked(key) ? ' disabled' : ''}>
       ${done ? tx('Change') : icons.folder + (game ? tx('Choose folder') : tx('Locate core'))}
-    </button>${file ? `<button type="button" class="btn sm" data-runner-action="gameFile"${runnerBlocked() ? ' disabled' : ''}>${tx('Choose file')}</button>` : ''}`
+    </button>${game && !done && !file ? `<button type="button" class="btn sm" data-onboard="detect"${setupBlocked('detect') ? ' disabled' : ''}>${tx('Find automatically')}</button>` : ''}${file ? `<button type="button" class="btn sm" data-runner-action="gameFile"${runnerBlocked() ? ' disabled' : ''}>${tx('Choose file')}</button>` : ''}`
   return step(game ? 1 : 2, done ? 'done' : current ? 'now' : 'later', title, detail + (error ? errorLine(error) : ''), button)
 }
 
@@ -257,9 +258,33 @@ export function firstRunProcessChanged(): void {
   else redrawSetup()
 }
 
-export async function runFirstRunAction(button: HTMLButtonElement, pick: PickPath, prepare: Prepare): Promise<void> {
+export async function runFirstRunAction(
+  button: HTMLButtonElement,
+  pick: PickPath,
+  prepare: Prepare,
+  change?: (key: SetupPath, value: string) => Promise<boolean>,
+): Promise<void> {
   const action = button.dataset.onboard
   if (!action || state.tab !== 'Play' || setupBlocked(action)) return
+  if (action === 'detect') {
+    if (!change) return
+    pathError = undefined
+    state.setupBusy = 'setup-path'
+    views.updateChrome()
+    try {
+      const found = await invoke<string[]>('find_game_folders')
+      if (!found.length) pathError = { key: 'gameDir', message: t('No game folder was found. Choose it by hand.') }
+      else if (!(await change('gameDir', found[0]))) {
+        pathError = { key: 'gameDir', message: t('The folder found is not usable. Choose it by hand.') }
+      }
+    } catch (error) {
+      pathError = { key: 'gameDir', message: String(error) }
+    } finally {
+      state.setupBusy = null
+      redrawSetup(state.pathStates.gameDir.state === 'ok' ? 'choose-core' : 'choose-game')
+    }
+    return
+  }
   if (action === 'gameDir' || action === 'larpExe') {
     pathError = undefined
     state.setupBusy = 'setup-path'

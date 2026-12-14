@@ -139,7 +139,7 @@ function wireEvents(): void {
         state.capturingBind = null
         selectTab(button.dataset.tab, button.getAttribute('role') !== 'tab')
       } else if (button.dataset.onboard) {
-        await runFirstRunAction(button, pickPath, launchProcess)
+        await runFirstRunAction(button, pickPath, launchProcess, changePath)
       } else if (button.dataset.shortcut) {
         await editShortcut(button.dataset.shortcut, flushPendingWrites)
       } else if (button.dataset.action) {

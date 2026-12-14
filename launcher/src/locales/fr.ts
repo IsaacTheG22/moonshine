@@ -1593,5 +1593,8 @@ export default {
   "Menu size": "Taille du menu",
   "Menu surface opacity": "Opacité des surfaces du menu",
   "Menu frame rate": "Fréquence d'images du menu",
-  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "Threads CPU pour le rendu. Auto choisit 6 à 8 selon votre processeur ; 5 laisse le jeu inchangé."
+  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "Threads CPU pour le rendu. Auto choisit 6 à 8 selon votre processeur ; 5 laisse le jeu inchangé.",
+  "Find automatically": "Rechercher automatiquement",
+  "No game folder was found. Choose it by hand.": "Aucun dossier du jeu trouvé. Choisissez-le à la main.",
+  "The folder found is not usable. Choose it by hand.": "Le dossier trouvé n'est pas utilisable. Choisissez-le à la main."
 } satisfies Record<string, string>

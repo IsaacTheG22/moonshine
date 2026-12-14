@@ -1590,5 +1590,8 @@ export default {
   "Menu size": "選單大小",
   "Menu surface opacity": "選單表面不透明度",
   "Menu frame rate": "選單幀率",
-  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "用於渲染的 CPU 執行緒數。自動會依處理器選擇 6 到 8；5 維持遊戲原樣。"
+  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "用於渲染的 CPU 執行緒數。自動會依處理器選擇 6 到 8；5 維持遊戲原樣。",
+  "Find automatically": "自動尋找",
+  "No game folder was found. Choose it by hand.": "找不到遊戲資料夾。請手動選擇。",
+  "The folder found is not usable. Choose it by hand.": "找到的資料夾無法使用。請手動選擇。"
 } satisfies Record<string, string>

@@ -1353,5 +1353,8 @@ export default {
   "Menu size": "Menü boyutu",
   "Menu surface opacity": "Menü yüzeyi opaklığı",
   "Menu frame rate": "Menü kare hızı",
-  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "Oluşturma için kullanılan CPU iş parçacıkları. Otomatik işlemcinize göre 6 ile 8 arasını seçer; 5 oyunu olduğu gibi bırakır."
+  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "Oluşturma için kullanılan CPU iş parçacıkları. Otomatik işlemcinize göre 6 ile 8 arasını seçer; 5 oyunu olduğu gibi bırakır.",
+  "Find automatically": "Otomatik bul",
+  "No game folder was found. Choose it by hand.": "Oyun klasörü bulunamadı. Elle seçin.",
+  "The folder found is not usable. Choose it by hand.": "Bulunan klasör kullanılamıyor. Elle seçin."
 } satisfies Record<string, string>

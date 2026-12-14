@@ -1606,5 +1606,8 @@ export default {
   "Menu size": "Размер меню",
   "Menu surface opacity": "Непрозрачность поверхностей меню",
   "Menu frame rate": "Частота кадров меню",
-  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "Потоки ЦП для отрисовки. Авто выбирает от 6 до 8 под ваш процессор; 5 оставляет игру без изменений."
+  "CPU threads used for rendering. Auto picks 6 to 8 for your processor; 5 leaves the game as it is.": "Потоки ЦП для отрисовки. Авто выбирает от 6 до 8 под ваш процессор; 5 оставляет игру без изменений.",
+  "Find automatically": "Найти автоматически",
+  "No game folder was found. Choose it by hand.": "Папка игры не найдена. Выберите её вручную.",
+  "The folder found is not usable. Choose it by hand.": "Найденная папка не подходит. Выберите её вручную."
 } satisfies Record<string, string>
