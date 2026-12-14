@@ -3074,6 +3074,29 @@ fn worker_plan(
     }
 }
 
+/// `LARP_CPU_PIPELINE_SCALE=1` (off by default, unmeasured): while the title is held for its
+/// pipelines, size the compile burst from the RAM free at the start and the logical processors
+/// ([`widen_for_free_ram`]) instead of [`memory_cap`]'s table by total RAM (8 workers on 32 GiB,
+/// however many cores: 28 logical processors compiled 84k pipelines on 8 workers in the test copy).
+fn cpu_pipeline_scale() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_CPU_PIPELINE_SCALE").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true")))
+}
+
+/// The startup burst (`initial`, `spawn`) raised to what free physical RAM
+/// ([`PHYS_PER_WORKER`] each) and the cores allow, never lowered, never past 24 (8 on AMD's
+/// compiler, [`worker_limits`]); one seventh of the logical processors stay free for the title.
+/// The steady count after startup is left as it was.
+fn widen_for_free_ram(plan: WorkerPlan, logical: usize, avail_phys: Option<u64>, amd: bool) -> WorkerPlan {
+    let by_ram = avail_phys.map_or(plan.initial, |a| usize::try_from(a / PHYS_PER_WORKER).unwrap_or(usize::MAX));
+    let by_cores = logical.saturating_sub(logical / 7);
+    let mut ceiling = by_ram.min(by_cores).clamp(1, 24);
+    if amd {
+        ceiling = ceiling.min(8);
+    }
+    WorkerPlan { steady: plan.steady, initial: plan.initial.max(ceiling), spawn: plan.spawn.max(ceiling) }
+}
+
 /// `LARP_PIPELINE_WORKERS` (or `LARP_PRELOAD_THREADS` / `LARP_PRELOAD_CPU`:
 /// `low`, `medium`, `high`, `max`, or a number) overrides both counts.
 fn worker_count() -> WorkerPlan {
@@ -3097,7 +3120,15 @@ fn worker_count() -> WorkerPlan {
     let recover = startup_active()
         && std::env::var_os("LARP_PIPELINE_RECOVERY").is_some_and(|v| v == "1")
         && !QUEUE.lock().unwrap_or_else(|e| e.into_inner()).reserves_retired;
-    let plan = worker_plan(logical, ram_gib, asked, larp_shader::emit::host_is_amd(), avail_phys, in_world, recover);
+    let mut plan = worker_plan(logical, ram_gib, asked, larp_shader::emit::host_is_amd(), avail_phys, in_world, recover);
+    if asked.is_none() && cpu_pipeline_scale() {
+        let wider = widen_for_free_ram(plan, logical, avail_phys, larp_shader::emit::host_is_amd());
+        tracing::info!(
+            before = plan.initial, after = wider.initial,
+            "host pipeline workers: LARP_CPU_PIPELINE_SCALE sized the startup burst from free RAM, not the total-RAM table"
+        );
+        plan = wider;
+    }
     tracing::info!(
         workers = plan.steady, while_held = plan.initial, logical,
         ram_gib = ?ram_gib, avail_phys_mb = ?avail_phys.map(|b| b >> 20),
@@ -4193,6 +4224,23 @@ mod tests {
         assert!(queue.compiling.is_empty());
     }
 
+
+    #[test]
+    fn the_startup_burst_follows_free_ram_and_cores_when_scaled() {
+        let base = |l, ram, avail| worker_plan(l, Some(ram), None, false, avail, None, false);
+        // The test copy: 28 logical, 31 GiB total, 19.5 GiB free: 8 before, 12 (free RAM at 1.5 GiB each) after.
+        let p = base(28, 31, Some(19_500 << 20));
+        assert_eq!((p.steady, p.initial), (8, 8));
+        let w = widen_for_free_ram(p, 28, Some(19_500 << 20), false);
+        assert_eq!((w.steady, w.initial, w.spawn), (8, 12, 12));
+        // Plenty of RAM: cores bound it (a seventh left to the title), and 24 at most.
+        assert_eq!(widen_for_free_ram(p, 28, Some(64 * GIB), false).initial, 24);
+        assert_eq!(widen_for_free_ram(p, 16, Some(64 * GIB), false).initial, 14);
+        // Never lowered; AMD stays at 8; unknown free RAM changes nothing.
+        assert_eq!(widen_for_free_ram(p, 4, Some(GIB), false).initial, 8);
+        assert_eq!(widen_for_free_ram(p, 28, Some(64 * GIB), true).initial, 8);
+        assert_eq!(widen_for_free_ram(p, 28, None, false), p);
+    }
 
     #[test]
     fn worker_counts_fit_the_free_ram_at_the_start() {

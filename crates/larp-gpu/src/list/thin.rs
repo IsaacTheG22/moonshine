@@ -1347,6 +1347,7 @@ fn start() {
     let prio_mode = priority_mode();
     let fast_cores = fast_cores_enabled();
     let by_size = largest_first();
+    let pin_mask = if fast_cores { 0 } else { larp_core::topology::plan().map_or(0, |p| p.translator_mask) };
     for i in 0..n {
         let worker = move || {
             TRANSLATOR.set(true);
@@ -1354,6 +1355,9 @@ fn start() {
             SHARD.set(slot);
             if fast_cores {
                 crate::host::frame_thread();
+            } else if pin_mask != 0 {
+                // Off the title's cores, so a translator cannot preempt a pinned title thread.
+                larp_core::topology::place_current_thread(pin_mask);
             }
             if prio_mode != PriorityMode::Normal {
                 crate::host::disable_thread_power_throttling();
@@ -1421,6 +1425,7 @@ fn start() {
         largest_first = by_size,
         priority = prio_mode.label(),
         cores = if fast_cores { "fast" } else { "all" },
+        pinned = format_args!("{pin_mask:#x}"),
         "deferred lists: list calls are written down and translated by threads of ours (LARP_DEFER_LISTS=1, or auto: as tried)"
     );
 }

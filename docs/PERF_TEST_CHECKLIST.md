@@ -216,3 +216,21 @@ New `LARP_BENCH_LOG` columns (appended, always on): `rt_inst` (instance descript
 | Baseline counters | One fixed route (standing still 60 s, then driving 2 min) with `LARP_BENCH_LOG`, nothing else set | Send the five columns summed per phase. `rt_inst_changed / rt_inst` near 0 standing still means the skip can help; near 1 even then means the title rewrites its instances every frame and it cannot. |
 | TLAS skip A/B | Same route twice with `LARP_RT_TLAS_SKIP=1` and without; also `LARP_DEBUG_RT_SHADOW=1` | `rt_tlas_skipped > 0` standing still, `rt_us` and `p99_ms` equal or lower, shadows and reflections identical in a before/after screenshot at the same spot. Any missing or stale shadow/reflection after a moving object stops: report, and retry with `LARP_RT_TLAS_SKIP_MAX=1` (skips at most one in a row). |
 | Repeat BLAS evidence | Same baseline | `rt_blas_repeat` per second: if large, the title rebuilds unchanged geometry and reuse is worth writing. |
+
+
+## CPU-side (see `CPU_PERF_PLAN.md`)
+
+All unmeasured. Use the same save and route for every pair, 3 minutes in the dense area, and
+`LARP_BENCH_LOG=C:\Games\moonshine-test\logs\bench.csv` (it now also writes `bench.csv.cpu.csv`
+with `prep_ms, pre_prep_ms, thin_wait_ms, gpu_wait_ms, heapfeed_ms, frame_wait_ms, pso_wait_ms,
+reflex_ms, present_ms, draws, making, tr_threads, tr_busy_ms, tr_lists, tr_load`).
+
+| # | Test | How | Pass looks like |
+| --- | --- | --- | --- |
+| C0 | Where the frame goes (baseline, no switches) | One run; compute medians and p99 of each `.cpu.csv` column, and `thin_wait_ms` vs `tr_load` | Tells which of plan items 2-6 to build: high `thin_wait_ms` with low `tr_load` = ordering/latency (plan 3); high with `tr_load` near 1 = pool too small or contention (plan 2); high `prep_ms` = plan 4-6 |
+| C1 | Startup compile queue (same build twice) | Start twice on one build with a cold then warm cache; keep `play.log.err`. Compare `pipelines: ... queued` and the `being_made` figure at 60 s | Second start shows far fewer left to make; if both are equal the manifest/blobs are not reused (send the `warm manifest` lines) |
+| C2 | `LARP_CPU_PIPELINE_SCALE=1` | Cold start with and without; read the `host pipeline workers: started workers=.. while_held=..` and `LARP_CPU_PIPELINE_SCALE sized` lines; note `being_made` after 5 minutes and the RAM in Task Manager | `while_held` goes 8 -> 12 on this PC; `being_made` falls faster; RAM stays under about 85% and the PC stays usable. Stop and send the log if the pagefile grows |
+| C3 | `LARP_CPU_SOFT_SETS=1` | Same route with and without | `p99_ms` and `thin_wait_ms` p99 equal or lower; Task Manager shows translators mostly on the E-cores but not stuck there |
+| C4 | `LARP_LAZY_PIPELINES=1` (existing switch) | Cold start with and without | Queue size in the `queued=` line drops from 84058 to about the drawn history; the title menu is reached sooner; watch for first-use stalls (`pipeline: stall on draw/dispatch`) |
+| C5 | `LARP_THIN_THREADS` sweep | 8, 12 (default from the topology plan), 16 | The value after which `tr_load` is below 0.5 and `thin_wait_ms` stops falling is the right one; more only adds contention |
+| C6 | Allocation / lookup evidence | After C0, if `prep_ms` dominates, a 60 s ETW CPU sampling trace of the title thread (WPR "CPU usage"), top 20 functions | Names the functions for plan items 4-6; send the table |

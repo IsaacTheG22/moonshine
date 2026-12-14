@@ -24,6 +24,7 @@ use crate::askwhy::{Ask, Who};
 use crate::hostmem::Pool;
 
 mod cardwait;
+mod cpustats;
 mod sweepfree;
 pub(crate) mod sendprep;
 
@@ -15734,6 +15735,7 @@ impl Meter {
         crate::list::thin_frame(now);
         crate::overlay::perf::frame();
         crate::benchlog::frame();
+        cpustats::frame(&h_us, frame_draws);
         crate::stalltrace::present();
         crate::rtdiag::second();
         crate::growth::tick();

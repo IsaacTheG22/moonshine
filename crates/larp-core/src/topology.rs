@@ -185,6 +185,34 @@ impl Topology {
     }
 }
 
+/// The CPU-set ids (`GetSystemCpuSetInformation`) of the logical processors of `mask` in group 0.
+/// The buffer is a run of `SYSTEM_CPU_SET_INFORMATION` records (size first, unlike the other relation): size at 0, type at 4 (0 is a CPU
+/// set), then the set: id at 8, group at 12, logical processor index at 14. Other types and
+/// other groups are skipped.
+pub fn cpu_set_ids(buffer: &[u8], mask: u64) -> Vec<u32> {
+    let mut at = 0;
+    let mut ids = Vec::new();
+    while let Some(rest) = buffer.get(at..) {
+        let size = word(rest, 0, 4) as usize;
+        if size < 16 || size > rest.len() {
+            break;
+        }
+        let r = &rest[..size];
+        let lp = word(r, 14, 1) as u32;
+        if word(r, 4, 4) == 0 && word(r, 12, 2) == 0 && lp < 64 && mask >> lp & 1 == 1 {
+            ids.push(word(r, 8, 4) as u32);
+        }
+        at += size;
+    }
+    ids
+}
+
+/// `LARP_CPU_SOFT_SETS=1` (off by default, unmeasured): pools are placed with CPU sets, which the
+/// scheduler prefers but may leave when the cores are busy, instead of a hard affinity mask.
+pub fn soft_sets(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+}
+
 /// The records of a `GetLogicalProcessorInformationEx` buffer.
 fn records(buffer: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut at = 0;
@@ -357,6 +385,35 @@ mod host {
         mask != 0 && unsafe { SetThreadAffinityMask(GetCurrentThread(), mask as usize) } != 0
     }
 
+    /// Prefers the logical processors of `mask` for this thread by CPU sets (soft: the scheduler
+    /// may still run it elsewhere). False when the system gives no sets or refuses.
+    pub fn prefer_current_thread(mask: u64) -> bool {
+        use windows_sys::Win32::System::SystemInformation::GetSystemCpuSetInformation;
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentThread, SetThreadSelectedCpuSets};
+        static SETS: OnceLock<Vec<u8>> = OnceLock::new();
+        let raw = SETS.get_or_init(|| {
+            let mut bytes = 0u32;
+            // SAFETY: the first call only asks for the size.
+            unsafe { GetSystemCpuSetInformation(std::ptr::null_mut(), 0, &mut bytes, GetCurrentProcess(), 0) };
+            if bytes == 0 || bytes > 1 << 20 {
+                return Vec::new();
+            }
+            let mut buffer = vec![0u64; (bytes as usize).div_ceil(8)];
+            // SAFETY: the buffer covers `bytes` bytes.
+            let ok = unsafe { GetSystemCpuSetInformation(buffer.as_mut_ptr().cast(), bytes, &mut bytes, GetCurrentProcess(), 0) };
+            if ok == 0 {
+                return Vec::new();
+            }
+            let mut raw = vec![0u8; bytes as usize];
+            // SAFETY: both cover `bytes` bytes.
+            unsafe { std::ptr::copy_nonoverlapping(buffer.as_ptr().cast::<u8>(), raw.as_mut_ptr(), bytes as usize) };
+            raw
+        });
+        let ids = cpu_set_ids(raw, mask);
+        // SAFETY: a pseudo handle for this thread; `ids` outlives the call.
+        !ids.is_empty() && unsafe { SetThreadSelectedCpuSets(GetCurrentThread(), ids.as_ptr(), ids.len() as u32) } != 0
+    }
+
     /// The running host, read once.
     pub fn detect() -> &'static Topology {
         static HOST: OnceLock<Topology> = OnceLock::new();
@@ -376,6 +433,9 @@ mod host {
     pub fn pin_current_thread(_: u64) -> bool {
         false
     }
+    pub fn prefer_current_thread(_: u64) -> bool {
+        false
+    }
     pub fn detect() -> &'static Topology {
         static HOST: std::sync::OnceLock<Topology> = std::sync::OnceLock::new();
         HOST.get_or_init(|| Topology::flat(std::thread::available_parallelism().map_or(8, |n| n.get())))
@@ -391,6 +451,14 @@ pub fn detect() -> &'static Topology {
 /// False when the mask is empty or the system refuses; never panics.
 pub fn pin_current_thread(mask: u64) -> bool {
     host::pin_current_thread(mask)
+}
+
+/// Places the calling thread on `mask`: by CPU sets (soft) when `LARP_CPU_SOFT_SETS=1`, falling
+/// back to the hard mask if the system gives no sets; else the hard affinity mask as before.
+pub fn place_current_thread(mask: u64) -> bool {
+    static SOFT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let soft = *SOFT.get_or_init(|| soft_sets(std::env::var("LARP_CPU_SOFT_SETS").ok().as_deref()));
+    (soft && host::prefer_current_thread(mask)) || pin_current_thread(mask)
 }
 
 /// The plan for the running host with the environment's overrides, decided
@@ -653,6 +721,34 @@ mod tests {
             assert!(p.compile >= 1 && p.storage >= 1);
             assert_eq!(p, decide(&t), "deterministic");
         }
+    }
+
+    fn set_record(id: u32, group: u16, lp: u8, kind: u32) -> Vec<u8> {
+        let mut r = vec![0u8; 32];
+        r[0..4].copy_from_slice(&32u32.to_le_bytes());
+        r[4..8].copy_from_slice(&kind.to_le_bytes());
+        r[8..12].copy_from_slice(&id.to_le_bytes());
+        r[12..14].copy_from_slice(&group.to_le_bytes());
+        r[14] = lp;
+        r
+    }
+
+    #[test]
+    fn cpu_set_ids_follow_the_mask_and_skip_other_groups_and_kinds() {
+        let buffer: Vec<u8> = [
+            set_record(0x100, 0, 0, 0),
+            set_record(0x101, 0, 1, 0),
+            set_record(0x110, 0, 16, 0),
+            set_record(0x111, 0, 17, 0),
+            set_record(0x200, 1, 16, 0),
+            set_record(0x300, 0, 17, 1),
+        ]
+        .concat();
+        assert_eq!(cpu_set_ids(&buffer, 0xffff_0000), vec![0x110, 0x111]);
+        assert_eq!(cpu_set_ids(&buffer, 0b11), vec![0x100, 0x101]);
+        assert!(cpu_set_ids(&buffer, 0).is_empty());
+        assert!(cpu_set_ids(&[], u64::MAX).is_empty());
+        assert!(soft_sets(Some(" ON ")) && !soft_sets(None) && !soft_sets(Some("0")));
     }
 
     #[cfg(all(windows, target_arch = "x86_64"))]
