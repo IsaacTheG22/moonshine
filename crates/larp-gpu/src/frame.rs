@@ -96,6 +96,44 @@ pub fn apply_live_fps(fps: Option<u32>) {
     set_clock_interval(interval);
 }
 
+/// The menu's own frame rate (0: none, the scene's cap holds in menus too).
+static MENU_FPS: AtomicU64 = AtomicU64::new(0);
+/// A menu or UI-only screen is up (set by the settings layer, with `set_menu_open`).
+static MENU_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The interval the title last asked for (the scene's), in microseconds.
+static SCENE_US: AtomicU64 = AtomicU64::new(0);
+
+/// Sets the frame rate used while a menu is open (`None` or 0: the scene's cap
+/// applies in menus as before). Takes hold at the next [`set_menu_open`].
+pub fn set_menu_fps(fps: Option<u32>) {
+    MENU_FPS.store(u64::from(fps.unwrap_or(0)), Ordering::Relaxed);
+}
+
+/// A menu opened (`true`) or closed (`false`): while open, and a menu frame
+/// rate is set, the clock runs at it; closed, the scene's interval returns.
+pub fn set_menu_open(open: bool) {
+    if MENU_OPEN.swap(open, Ordering::Relaxed) == open {
+        return;
+    }
+    let scene = SCENE_US.load(Ordering::Relaxed);
+    let Some(us) = menu_interval_us(open, MENU_FPS.load(Ordering::Relaxed), scene) else { return };
+    tracing::info!(open, interval_us = us, "frame interval: menu frame rate");
+    set_clock_interval(Duration::from_micros(us));
+}
+
+/// The interval to switch to when a menu opens or closes: `None` where nothing
+/// changes (no menu rate, or no scene interval known to go back to).
+fn menu_interval_us(open: bool, menu_fps: u64, scene_us: u64) -> Option<u64> {
+    if menu_fps == 0 {
+        return None;
+    }
+    if open {
+        Some((1_000_000 + menu_fps / 2) / menu_fps)
+    } else {
+        (scene_us != 0).then_some(scene_us)
+    }
+}
+
 fn set_clock_interval(interval: Duration) {
     // A new interval starts from now, after the last tick handed out.
     let first = LAST
@@ -138,7 +176,15 @@ pub(crate) extern "system" fn set_interval(
     _period: u32,
     _flags: u32,
 ) -> HRESULT {
-    let interval = effective_interval_us(length);
+    if length != 0 {
+        SCENE_US.store(u64::from(length), Ordering::Relaxed);
+    }
+    let menu = MENU_OPEN.load(Ordering::Relaxed) && MENU_FPS.load(Ordering::Relaxed) != 0;
+    let interval = if menu {
+        menu_interval_us(true, MENU_FPS.load(Ordering::Relaxed), 0).map_or(SIXTIETH, Duration::from_micros)
+    } else {
+        effective_interval_us(length)
+    };
     tracing::info!(?interval, asked_us = length, "frame interval: asked by the title");
     set_clock_interval(interval);
     S_OK
@@ -337,5 +383,13 @@ mod tests {
 
         apply_live_fps(None);
         FRAME.store(saved_frame, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn menu_rate_switches_the_interval_and_goes_back() {
+        assert_eq!(menu_interval_us(true, 0, 25_000), None);
+        assert_eq!(menu_interval_us(true, 60, 25_000), Some(16_667));
+        assert_eq!(menu_interval_us(false, 60, 25_000), Some(25_000));
+        assert_eq!(menu_interval_us(false, 60, 0), None);
     }
 }
