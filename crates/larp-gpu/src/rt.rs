@@ -3932,6 +3932,9 @@ fn resolved_build_flags(
     if flags & PERFORM_UPDATE == 0 {
         return flags;
     }
+    if crate::rtdiag::full_instead(top) {
+        return flags & !PERFORM_UPDATE;
+    }
     if !existing.is_some_and(|s| {
         update_compatible(s, top, flags, geom_sig) && (!amd || (s.2 ^ flags) & ALLOW_COMPACTION == 0)
     }) {
@@ -4441,6 +4444,7 @@ fn record(list: usize, jobs: Vec<Job>, rehydrate: bool) {
         return;
     }
     let Some(ready) = made() else { return };
+    let since = std::time::Instant::now();
     let done = crate::list::with_recording(list as crate::object::This, |l, state| {
         for (copy, at, len) in &copies {
             copy.refresh(l, *at, *len, Ask::sized(Who::RtRange, *len));
@@ -4451,6 +4455,7 @@ fn record(list: usize, jobs: Vec<Job>, rehydrate: bool) {
             state.host_compute_lost();
         }
     });
+    crate::rtdiag::recorded(since);
     if done.is_none() {
         C[C_NO_LIST].fetch_add(1, Ordering::Relaxed);
     }
@@ -4890,6 +4895,12 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 _ => C_BUILDS,
             };
             C[counter].fetch_add(1, Ordering::Relaxed);
+            crate::rtdiag::count(match counter {
+                C_REHYDRATES => crate::rtdiag::Kind::Rehydrate,
+                C_TOPS => crate::rtdiag::Kind::Top,
+                C_UPDATES => crate::rtdiag::Kind::Update,
+                _ => crate::rtdiag::Kind::Bottom,
+            });
             #[cfg(feature = "diagnostics")]
             if job.top {
                 if let Some(t) = instances {
