@@ -273,7 +273,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => parse_panel_scale_env(&text),
-        Target::SkipIntro | Target::MenuAnimations | Target::MenuScale | Target::MenuOpacity => None,
+        Target::SkipIntro | Target::MenuAnimations | Target::MenuScale | Target::MenuFps | Target::MenuOpacity => None,
     };
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
@@ -331,6 +331,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::PanelScale => larp_gpu::overlay::ask_panel_scale((value.unwrap_or(1.0) * 100.0).round() as u32),
         Target::SkipIntro => SKIP_INTRO.store(value == Some(1.0), Ordering::Relaxed),
         Target::MenuAnimations => larp_gpu::overlay::ask_menu_animations(value.is_none_or(|v| v >= 0.5)),
+        Target::MenuFps => larp_gpu::frame::set_menu_fps(value.map(|v| v as u32)),
         Target::MenuScale => larp_gpu::overlay::ask_menu_scale(value.unwrap_or(1.0) as f32),
         Target::MenuOpacity => larp_gpu::overlay::ask_menu_opacity(value.unwrap_or(1.0) as f32),
         Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => {}
@@ -362,6 +363,7 @@ fn ours_status(target: Target) -> String {
         | Target::SkipIntro
         | Target::MenuAnimations
         | Target::MenuScale
+        | Target::MenuFps
         | Target::MenuOpacity
         | Target::Field { .. }
         | Target::OutputSize { .. } => String::new(),
@@ -780,6 +782,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::SkipIntro
             | Target::MenuAnimations
             | Target::MenuScale
+            | Target::MenuFps
             | Target::MenuOpacity => None,
         }
     }
@@ -824,6 +827,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::SkipIntro
             | Target::MenuAnimations
             | Target::MenuScale
+            | Target::MenuFps
             | Target::MenuOpacity => {}
         }
     }

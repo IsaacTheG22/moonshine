@@ -93,6 +93,7 @@ pub enum Target {
     MenuAnimations,
     /// The F10 menu's size, 0.75 to 1.5 (default 1).
     MenuScale,
+    MenuFps,
     /// How solid the F10 menu's glass surfaces are, 0.6 to 1 (default 1).
     MenuOpacity,
 }
@@ -125,6 +126,7 @@ impl Target {
             Target::SkipIntro => Some("off"),
             Target::MenuAnimations => Some("on"),
             Target::MenuScale | Target::MenuOpacity => Some("100%"),
+            Target::MenuFps => Some("scene cap"),
         }
     }
 
@@ -156,6 +158,7 @@ impl Target {
             | Target::SkipIntro
             | Target::MenuAnimations
             | Target::MenuScale
+            | Target::MenuFps
             | Target::MenuOpacity => false,
         }
     }
@@ -861,6 +864,16 @@ pub const SETTINGS: &[Setting] = &[
         about: "The size of this menu on the screen, on top of the automatic fit to the output.",
         target: Target::MenuScale,
         choices: &[c("75%", 0.75), c("90%", 0.9), c("100%", 1.0), c("110%", 1.1), c("125%", 1.25), c("150%", 1.5)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "menu_fps",
+        page: Page::Picture,
+        label: "Menu frame rate",
+        about: "Frame rate cap while a menu or UI-only screen is open; lower saves power, higher feels smoother. Default: the scene's cap.",
+        target: Target::MenuFps,
+        choices: &[c("30", 30.0), c("40", 40.0), c("60", 60.0), c("90", 90.0), c("120", 120.0)],
         when: When::Now,
         env: None,
     },

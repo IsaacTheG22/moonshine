@@ -177,7 +177,7 @@ fn preset_changes(s: &State, preset: &Preset) -> Vec<(usize, usize, String)> {
 pub(super) fn category(key: &str) -> usize {
     match key {
         "resolution" | "display_mode" | "hdr" | "frame_rate" | "desired_fps" | "sync_interval"
-        | "panel_scale" | "skip_intro" | "menu_animations" | "menu_scale" | "menu_opacity" | "gamma" | "scaling_mode" | "first_person" | "first_person_fov" | "map_msaa"
+        | "panel_scale" | "skip_intro" | "menu_animations" | "menu_scale" | "menu_fps" | "menu_opacity" | "gamma" | "scaling_mode" | "first_person" | "first_person_fov" | "map_msaa"
         | "graphics_quality_preset" | "async_compute_enabled" | "transfer_queues_enabled" => 0,
         "ray_reconstruction" | "frame_generation" | "frame_generator" | "reflex" | "frame_warp" | "taa"
         | "sharpen_intensity" | "vrs_enabled" | "manual_mip_bias" => 1,
@@ -488,6 +488,7 @@ pub fn input_with_keys(held: u32, anything: bool, raw_vks: &[u8]) -> bool {
             close(s);
         } else {
             s.menu.open = true;
+            larp_gpu::frame::set_menu_open(true);
             s.menu.swallow = false;
             s.menu.pointer = pointer::Pointer::default();
             show(s);
@@ -538,6 +539,7 @@ fn close(s: &mut State) {
     cancel_edit(s);
     mnk::set_capturing_rebind(false);
     s.menu.open = false;
+    larp_gpu::frame::set_menu_open(false);
     s.menu.rebind = None;
     s.menu.rebind_swallow = false;
     s.menu.repeat = None;
