@@ -243,6 +243,10 @@ fn wheel() -> MutexGuard<'static, Wheel> {
 /// A `WM_MOUSEWHEEL` delta from the window procedure: counted while mouse
 /// and keyboard is on, the window has the focus and F10 is closed.
 pub(crate) fn wheel_scroll(hwnd: HWND, delta: i32) {
+    if MENU_OPEN.load(Relaxed) {
+        crate::settings::wheel(delta);
+        return;
+    }
     if enabled() && !MENU_OPEN.load(Relaxed) && unsafe { wm::GetForegroundWindow() } == hwnd {
         wheel().scroll(delta);
         crate::native_actions::note_wheel(delta);
