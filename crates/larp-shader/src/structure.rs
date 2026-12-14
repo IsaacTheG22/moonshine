@@ -308,11 +308,16 @@ impl Bools {
         let mask = self.buckets.len() - 1;
         let mut cur = self.buckets[h & mask];
         while cur != u32::MAX {
-            let entry = self.nodes[cur as usize];
+            // A chain link outside the table (vodka #2067: 0xEFFFFFFF after allocation
+            // failures) fails this translation like an overflow instead of panicking.
+            let (Some(entry), Some(&after)) = (self.nodes.get(cur as usize), self.next.get(cur as usize)) else {
+                self.overflow = true;
+                return Bool::FALSE;
+            };
             if entry.0 == v && entry.1 == lo && entry.2 == hi {
                 return Bool(cur);
             }
-            cur = self.next[cur as usize];
+            cur = after;
         }
         if self.nodes.len() >= MAX_NODES {
             // The caller fails once it sees `overflow`.
@@ -1905,5 +1910,25 @@ mod worker_unwind {
 
         fail_translation();
         assert!(LIVE_QUADS.get());
+    }
+}
+
+#[cfg(test)]
+mod chain_tests {
+    use super::*;
+
+    #[test]
+    fn a_broken_hash_chain_fails_the_translation_instead_of_panicking() {
+        let mut b = Bools::new();
+        let x = b.mk(5, Bool::FALSE, Bool::TRUE);
+        assert!(!b.overflow);
+        // Point every bucket outside the table, as the reported index did.
+        for head in b.buckets.iter_mut() {
+            *head = 0xEFFF_FFFF;
+        }
+        let y = b.mk(5, Bool::FALSE, Bool::TRUE);
+        assert!(b.overflow, "a corrupt chain must be reported as overflow");
+        assert_eq!(y, Bool::FALSE);
+        let _ = x;
     }
 }
