@@ -155,6 +155,15 @@ benchmark above first. The `rt_*` columns give that baseline.
   under the budget and frame time should not step up. Cost: textures thin
   sooner on a card that is full. Not for a 16 GB card unless you see the
   cliff.
+- `LARP_MEM_GOVERNOR=1` (built, off by default; design in
+  `MEMORY_GOVERNOR_DESIGN.md`): when the card's use is within two reserves of
+  its target and projected (600 frames ahead) to pass it, streaming pressure
+  starts at the over-target level early and idle spare heaps are trimmed; it
+  lets go after 300 calm frames. Test: 60 minute drive with VRAM near the
+  budget (an 8-12 GB card, or a large `LARP_MEM_MARGIN_MB` to emulate); compare
+  with it off: no frame-time step as VRAM nears the budget, `streaming
+  pressure:` lines before the `card_over` ones. Only the use/target/reserve
+  trend is governed; the design's per-class budgets are not built yet.
 - Menu frame rate hook: `larp_gpu::frame::set_menu_fps(Some(60))` and
   `set_menu_open(bool)` exist for the settings layer; nothing calls them yet,
   so nothing changes. When wired: scene at 30 or 40, open the menu, the menu

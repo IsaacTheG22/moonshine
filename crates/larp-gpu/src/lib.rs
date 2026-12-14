@@ -22,6 +22,7 @@ mod benchlog;
 mod rtdiag;
 mod rtsched;
 mod growth;
+mod memgov;
 pub mod autosafe;
 mod stalltrace;
 #[cfg(feature = "aftermath")]

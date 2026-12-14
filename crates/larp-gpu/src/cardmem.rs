@@ -482,6 +482,20 @@ pub(crate) fn pressure_tick(frame: u64) {
         return;
     }
     let card = figures();
+    // `LARP_MEM_GOVERNOR=1`: pressure ahead of the target (`crate::memgov`).
+    let governed = if crate::memgov::enabled() {
+        card.as_ref().map_or(crate::memgov::Plan::default(), |f| {
+            static GOV: Mutex<Option<crate::memgov::Governor>> = Mutex::new(None);
+            let mut g = GOV.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            g.get_or_insert_with(crate::memgov::Governor::default)
+                .step(frame, f.used, f.target(), f.reserve(), CARD_OVER_MOST)
+        })
+    } else {
+        crate::memgov::Plan::default()
+    };
+    if governed.trim {
+        crate::heaps::trim_idle_card_spare();
+    }
     // Only this function accesses PRESSURE, always by try_lock. Serialize
     // the sample and elastic step so two ticks cannot consume the same event.
     let Ok(mut g) = PRESSURE.try_lock() else { return };
@@ -490,7 +504,7 @@ pub(crate) fn pressure_tick(frame: u64) {
     let delta = seen.sample(budget_total, space_total);
     let refused = delta.budget.saturating_add(delta.space);
     let next_budget = card.and_then(|f| crate::pager::elastic_tick(f.used, texture_heap_room(), f.target(), delta.budget));
-    let card_floor = card.as_ref().map_or(0, Figures::pressure_floor);
+    let card_floor = card.as_ref().map_or(0, Figures::pressure_floor).max(governed.floor);
     let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
     let shortage = shortage(refused, delta.space, budget, next_budget);
     if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_floor }) {
