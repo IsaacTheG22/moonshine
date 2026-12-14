@@ -182,3 +182,19 @@ the `rt_*` bench columns and `LARP_MEM_LOG` give the baseline to judge them by.
 - Not ported: #1565 (an 11k line v0.8.0 rollup touching input and settings),
   #971 (8 GB card heap sizing; conflicts in four files; no benefit expected on a
   16 GB card), #1562 (water resolve gating; its shader tests fail when merged).
+
+## Translation rewrite (see `TRANSLATION_REWRITE_PLAN.md`)
+
+Everything here is unmeasured. Each item names the switch that restores the old behaviour.
+
+| Change | How to test | Pass looks like |
+| --- | --- | --- |
+| Topology-derived pools (`LARP_TOPOLOGY`, default on; `=0` is the old fixed sizing) | Fixed route, twice with default and twice with `LARP_TOPOLOGY=0`, both with `LARP_BENCH_LOG`. Send the `topology:` and `deferred lists:` lines from the log. | The `topology:` line names your cores (this PC: hybrid, P-cores `0xffff`, E-cores as background). `p99_ms` and `stalls_per_min` equal or better; `tr_busy_ms / (frame_ms * tr_threads)` shows how loaded the pool is (near 0 means too many translators, near 1 too few). If E-core translators add latency (higher p50), try `LARP_THIN_CORES=all`. |
+| Translator pinning off the title's cores | Same run with `LARP_THIN_CORES=all` (unpinned) vs default | Compare `p99_ms`; Task Manager's per-core view shows translators on the E-cores only by default |
+| `LARP_BENCH_LOG` columns `tr_threads`, `tr_busy_ms`, `tr_lists` | Any bench run | extra three columns, `bench.ps1` still prints |
+
+Queued (needs your in-game evidence before code; see the plan section 1.5):
+
+1. 16x16 black local-shadow blocks: take a screenshot where they appear, then the same spot with F10 local shadows Low, and with `LARP_RT=off`. Note whether the block edges align to 16 px of the *screen* (render grid) or move with the camera. Send both screenshots and the `LARP_DEBUG_RT_SHADOW` line.
+2. Water neon outline: one screenshot at the dock, one with `LARP_ALIAS_SHARE=0`.
+3. Black textures at night: run once with `LARP_LOG=info` and send any `descriptor slot clamped` lines (added when the clamp telemetry lands; not yet in the build).
