@@ -32,7 +32,6 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use larp_game::hooks::SettingsManager;
 use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of};
 
-pub(crate) use menu::{BACK_PADS, BackPads, PAD_BACK, SCRIPT_BACK, input_with_pad_ids};
 pub use menu::{
     BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input,
     input_with_keys,
@@ -265,6 +264,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
         Target::PanelScale => parse_panel_scale_env(&text),
+        Target::SkipIntro | Target::MenuAnimations | Target::MenuScale | Target::MenuOpacity => None,
     };
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
@@ -321,6 +321,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::PanelScale => larp_gpu::overlay::ask_panel_scale((value.unwrap_or(1.0) * 100.0).round() as u32),
         Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => {}
+        Target::SkipIntro | Target::MenuAnimations | Target::MenuScale | Target::MenuOpacity => {}
     }
 }
 
@@ -346,6 +347,10 @@ fn ours_status(target: Target) -> String {
         | Target::ScreenEffect(_)
         | Target::DrawScale
         | Target::PanelScale
+        | Target::SkipIntro
+        | Target::MenuAnimations
+        | Target::MenuScale
+        | Target::MenuOpacity
         | Target::Field { .. }
         | Target::OutputSize { .. } => String::new(),
     }
@@ -759,7 +764,11 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::PanelScale => None,
+            | Target::PanelScale
+            | Target::SkipIntro
+            | Target::MenuAnimations
+            | Target::MenuScale
+            | Target::MenuOpacity => None,
         }
     }
 }
@@ -799,7 +808,11 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::DrawScale
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::PanelScale => {}
+            | Target::PanelScale
+            | Target::SkipIntro
+            | Target::MenuAnimations
+            | Target::MenuScale
+            | Target::MenuOpacity => {}
         }
     }
 }

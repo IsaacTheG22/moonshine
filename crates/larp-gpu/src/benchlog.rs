@@ -8,6 +8,11 @@
 //! row) and `rt_us` (microseconds recording them). Off, a present costs one
 //! `OnceLock` read. The file is created (truncating) at the first frame and
 //! flushed once a second, so a killed run keeps all but its last second.
+//!
+//! Then, since the thread-pool plan: `tr_threads` (deferred-list translator threads),
+//! `tr_busy_ms` (milliseconds they spent translating since the previous row, summed over
+//! threads: divide by `frame_ms * tr_threads` for their load) and `tr_lists` (recordings
+//! they finished since the previous row).
 
 use std::io::Write;
 use std::sync::{Mutex, OnceLock};
@@ -21,6 +26,7 @@ struct Log {
     vram_mb: u64,
     ram_mb: u64,
     rt: [u64; 6],
+    tr: (u64, u64),
 }
 
 static LOG: OnceLock<Option<Mutex<Log>>> = OnceLock::new();
@@ -35,10 +41,10 @@ fn open() -> Option<Mutex<Log>> {
         }
     };
     let mut out = std::io::BufWriter::new(file);
-    let _ = writeln!(out, "t_ms,frame_ms,vram_used_mb,ram_private_mb,rt_tlas,rt_blas,rt_upd,rt_us");
+    let _ = writeln!(out, "t_ms,frame_ms,vram_used_mb,ram_private_mb,rt_tlas,rt_blas,rt_upd,rt_us,tr_threads,tr_busy_ms,tr_lists");
     tracing::info!("bench log: writing one row per frame to {}", path.to_string_lossy());
     let now = Instant::now();
-    Some(Mutex::new(Log { out, start: now, last: now, sampled: None, vram_mb: 0, ram_mb: 0, rt: [0; 6] }))
+    Some(Mutex::new(Log { out, start: now, last: now, sampled: None, vram_mb: 0, ram_mb: 0, rt: [0; 6], tr: (0, 0) }))
 }
 
 /// One of the title's frames reached the host's present.
@@ -60,7 +66,10 @@ pub(crate) fn frame() {
     let d = |i: usize| rt[i].saturating_sub(l.rt[i]);
     let (tlas, blas, upd, us) = (d(0), d(1) + d(3), d(2), d(5));
     l.rt = rt;
-    let _ = writeln!(l.out, "{t_ms:.2},{frame_ms:.3},{vram},{ram},{tlas},{blas},{upd},{us}");
+    let (threads, busy_ns, lists) = crate::list::thin::pool_load();
+    let (busy_ms, done) = (busy_ns.saturating_sub(l.tr.0) as f64 / 1e6, lists.saturating_sub(l.tr.1));
+    l.tr = (busy_ns, lists);
+    let _ = writeln!(l.out, "{t_ms:.2},{frame_ms:.3},{vram},{ram},{tlas},{blas},{upd},{us},{threads},{busy_ms:.3},{done}");
     if due {
         let _ = l.out.flush();
     }
