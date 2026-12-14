@@ -223,3 +223,24 @@ fixes change any audio or sequence behaviour. Never launch from an automated ses
 - New "Prepare report" button in the launcher console: zips launcher/play/crash logs (account name redacted) into `logs/moonshine-report-<time>.zip`; nothing is sent (`launcher/src-tauri/src/report.rs`).
 - Pagefile/commit-limit: the runtime already reads `ullAvailPageFile` (`host.rs`) and the launcher's PC Setup has a pagefile fix; no further deadlock was reproducible from reports without logs.
 - Known failing at HEAD, not ours: launcher `npm test` localization check lacks translations for 'Skip intro', 'Menu animations', 'Menu size', 'Menu surface opacity' (strings from the menu work).
+
+## Second pass: newest skuza-oss/vodka issues (2026-12-14 16:30)
+
+**Regression since v0.7.2 (our tree contains it: v0.7.2 is merged, `60e4ffd` is an ancestor): black rectangular blocks / "black cubes" all over the screen on NVIDIA.**
+Reports: vodka #2171 (logs; gone with `LARP_PROMOTE_BINDINGS=0`), #2148 (17 comments), #2145, #2142, #2135, #2122, #2173, #2167, #2166, #2177, #2021, #2093; RTX 4060, 4070 SUPER, 4080 Laptop, DLSS Quality and DLAA, FG on, not affected by RT/BVH/shadow quality or DLSS mode.
+Hypothesis: promoted root-signature bindings (`promote_bindings_enabled`, default ON, `crates/larp-shader/src/emit/lower.rs`; sidecars `.cbvs/.srvs/.tsrvs/.tuavs`) bind the wrong data for some shaders (shadow/lighting passes). Owner: translation (upstream-rewrite). Mitigation to decide: default promotion off, or off for the shadow/lighting passes, after an A/B in game; the variable is part of the shader cache key.
+
+Other new vodka items:
+
+| Issues | Symptom | Status in tree | Owner |
+|---|---|---|---|
+| #2067 (PR #2178) | `larp-shader` panic `structure.rs:311` index 0xEFFFFFFF while 68-94k pipelines compile, after `0x8007000E` host pipeline refusals, exit 0xC0000409, RTX 4070 SUPER | same code present (`Bools::mk`) | translation: a stale or foreign `Bool` handle or hash chain after an out-of-memory refusal; add a bounds-safe lookup that fails the program instead of panicking |
+| #2090, #1997, #1998 | `xboxbvhbuilder.dll` "Unknown file magic" / unimplemented import at start (GTX 1650 and others) | upstream PR #2095 adds a PC Setup check for a short or non-MZ DLL | translation / launcher |
+| #2010 (PR #2013) | `get-runtimes.ps1`: XeSS never verifies, `libxell.dll` is signed by Microsoft not Intel | **fixed here** (per-file signer) | this session |
+| #2012, #2016 (PR #2100) | custom FPS limit (28); upstream added `LARP_MAX_FPS` | our menu offers 45/50/72/90/120 and `LARP_FRAME_RATE` takes 1..1000 | menu |
+| #1999 | 27 `settings.ini` keys ignored silently; VRAM overrun silent | not checked | menu / runtime |
+| #2130, #2028, #2041, #2042, #2045 | DualSense cannot throw grenades; keyboard steering snaps; bindings broken; scope sensitivity | v0.7.2 input hunks not adopted (see UPSTREAM.md) | input |
+| #2124, #2123, #2092 | launcher update fails | Moonshine's updater uses its own repo; stamp bug fixed above | this session |
+| #2094, #1991, #1988 | VRAM climbs, 8 GB runs out, 30 to 10 fps after 1.5 h | see VRAM/RAM section | runtime |
+| #2091 | translator threads above normal priority cost 8% on a busy 8-core CPU | not checked | translation |
+| #1996/#2174/#2175 etc. | empty or non-actionable reports | n/a | n/a |

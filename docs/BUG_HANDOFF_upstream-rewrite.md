@@ -19,3 +19,7 @@ Full context in `docs/KNOWN_BUGS.md`. Links are `larpcity/larp` unless marked `v
 - #2443 #915: keep every mesh-stage pipeline resident (~25k) removed all in-play waits in a 32 GB test.
 - vodka #1741 #1142 #1739: pipelines compile slowly or stall at the last 3; BSOD 0xBE while the second 40k batch compiles.
 - vodka #977: stretched geometry and see-through terrain on 0.6.x (0.5.5 clean).
+
+## PRIORITY (found in the second pass): black squares on NVIDIA since v0.7.2
+vodka #2171 #2148 #2145 #2142 #2135 #2122 #2173 #2167 #2166 #2177 #2021 #2093: black rectangular blocks over the whole picture on RTX 40-series, DLSS + FG, any DLSS mode. #2171 shows `LARP_PROMOTE_BINDINGS=0` removes them (logs attached there). Our tree contains the promoted-bindings commit `60e4ffd` and defaults it ON (`lower.rs` `promote_bindings_enabled`). Suggest: A/B in game, then default off or per-pass off. The variable is in the shader cache key list (`larp-shader/src/lib.rs:171`).
+Also vodka #2067: panic at `structure.rs:311` (`Bools::mk`, `self.nodes[cur]`, index 0xEFFFFFFF) after `0x8007000E` pipeline refusals while ~90k pipelines compile.
