@@ -20,6 +20,7 @@ mod submitahead;
 pub mod framewaits;
 mod benchlog;
 mod rtdiag;
+mod rtsched;
 mod growth;
 pub mod autosafe;
 mod stalltrace;

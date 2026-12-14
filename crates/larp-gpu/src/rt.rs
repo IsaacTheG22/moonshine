@@ -1646,6 +1646,8 @@ struct Displaced {
 
 fn gone(m: &mut Structures, at: u64) -> Option<Displaced> {
     let versions = m.remove(&at)?;
+    crate::rtsched::touch(at);
+    crate::rtsched::forget(at);
     if versions.readers().any(|g| !g.top) {
         BOTTOMS.fetch_add(1, Ordering::Release);
     }
@@ -1707,6 +1709,7 @@ struct Recordings {
 
 impl Recordings {
     fn put(&mut self, m: &mut Structures, at: u64, list: u64, data: Structure) {
+        crate::rtsched::touch(at);
         let old = m.get(&at);
         let changed = old.and_then(|s| s.for_list(list)).and_then(|g| bottom(g)) != bottom(&data);
         let replacement = old.is_some_and(|s| {
@@ -3055,6 +3058,8 @@ struct Job {
     instances: Option<(u64, u32)>,
     /// Top level: its instance array's range ([`instance_array`]).
     array: Option<Arc<Range>>,
+    /// Top level: what `crate::rtsched` read of the descriptions at the call.
+    sched: Option<crate::rtsched::Observation>,
     /// The host's sizes of the structure, built in full ([`size_job`]).
     info: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO,
     /// The same layout signature is used at placement and when recording.
@@ -3107,6 +3112,19 @@ pub(crate) fn built(list: usize, count: u32, descs: *const u8) {
         if let Some(mut job) = job(dest, d + 8) {
             job.posts = posts;
             size_job(ready, &mut job);
+            if job.top && job.count > 0 {
+                // The title's descriptions as it wrote them; counters always, a skip only with
+                // `LARP_RT_TLAS_SKIP` (and never when the title asks for a compacted size).
+                let at = read::<BuildInput>(d + 8).map_or(0, |b| b.descs);
+                let standing = current(dest).filter(|g| g.top).map(|g| g.build);
+                let shape = u64::from(job.flags) ^ job.geom_sig.rotate_left(17);
+                if let Some((decision, obs)) = crate::rtsched::consider(dest, at, job.count, shape, standing) {
+                    if decision == crate::rtsched::Decision::Skip && job.posts.is_empty() {
+                        continue;
+                    }
+                    job.sched = Some(obs);
+                }
+            }
             // An update writes where its source stands and needs the source's bytes (D3D12: "the
             // memory requirement for the output acceleration structure is the same as in the
             // input"), not a full build's: the title updates a compacted structure in the range
@@ -3598,6 +3616,7 @@ fn job(dest: u64, inputs: u64) -> Option<Job> {
         transforms: Vec::new(),
         instances: None,
         array: None,
+        sched: None,
         info: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default(),
         geom_sig: 0,
         placement: Placement::Slab,
@@ -4877,6 +4896,13 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                     updated,
                 },
             );
+            if job.top {
+                if let (Some(obs), Some(build)) = (job.sched.take(), m.get(&job.dest).map(|s| s.build)) {
+                    crate::rtsched::top_built(job.dest, build, obs);
+                }
+            } else {
+                crate::rtsched::bottom_built(job.dest, geom_sig, !updating);
+            }
             drop(guard);
             descs.push((
                 D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC {

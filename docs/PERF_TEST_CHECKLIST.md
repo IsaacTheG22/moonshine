@@ -204,3 +204,15 @@ Queued (needs your in-game evidence before code; see the plan section 1.5):
 - Check: are the black rectangular blocks gone by default? Any fps or `thin_wait_ms` change (unmeasured so far)?
 - Related: possibly the same family as the RT-shadow 16x16 tile blocks (#1601). If blocks vanish only with promotion off, the cause is in the promotion pass.
 - Bisect (promotion is off by default): enable one kind at a time, `LARP_PROMOTE_CBVS=1`, `LARP_PROMOTE_SRVS=1`, `LARP_PROMOTE_TABLE_SRVS=1`, `LARP_PROMOTE_TABLE_UAVS=1`, `LARP_PROMOTE_SAMPLERS=1`, `LARP_PACKED_SHIFTS=1` (with a kind or the master on). Clear the shader cache between runs. The first kind that brings the black blocks back is the culprit.
+
+## RT scheduler (`docs/RT_PERF_PLAN.md`; unmeasured, off by default)
+
+New `LARP_BENCH_LOG` columns (appended, always on): `rt_inst` (instance descriptions read in top-level builds),
+`rt_inst_changed` (of those, different from the previous build at the same index), `rt_tlas_asked`,
+`rt_tlas_skipped`, `rt_blas_repeat` (bottom levels rebuilt in full with the layout they already had).
+
+| Test | How | Pass looks like |
+| --- | --- | --- |
+| Baseline counters | One fixed route (standing still 60 s, then driving 2 min) with `LARP_BENCH_LOG`, nothing else set | Send the five columns summed per phase. `rt_inst_changed / rt_inst` near 0 standing still means the skip can help; near 1 even then means the title rewrites its instances every frame and it cannot. |
+| TLAS skip A/B | Same route twice with `LARP_RT_TLAS_SKIP=1` and without; also `LARP_DEBUG_RT_SHADOW=1` | `rt_tlas_skipped > 0` standing still, `rt_us` and `p99_ms` equal or lower, shadows and reflections identical in a before/after screenshot at the same spot. Any missing or stale shadow/reflection after a moving object stops: report, and retry with `LARP_RT_TLAS_SKIP_MAX=1` (skips at most one in a row). |
+| Repeat BLAS evidence | Same baseline | `rt_blas_repeat` per second: if large, the title rebuilds unchanged geometry and reuse is worth writing. |
