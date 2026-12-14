@@ -127,6 +127,25 @@ Reviewed, nothing changed (no evidence to justify a change without a run):
   frame-rate cap offers 20/30/40/60. For the 40 fps target set F10
   Frame-rate cap to 40.
 
+## RT cost and memory A/B knobs that already exist
+
+No new code for these; each is a one-variable A/B run with `bench.ps1` and
+`LARP_DEBUG_RT_SHADOW=1` (compare `p99_ms`, `rt_record_ms_per_frame`, VRAM):
+
+- `LARP_RT_FAST_TRACE=0` (TLAS built for fast build instead of fast trace:
+  cheaper TLAS builds, possibly slower rays), default `TlasOnly`, `all` also
+  promotes BLASes (larger, slower to build).
+- `LARP_RT_NO_UPDATES=top` (more build time; a correctness probe, not a speedup).
+- `LARP_RT_POSITIONS_MB=<n>`: size of the RT position pool (BVH memory).
+- `LARP_UPLOADED_SLAB_REUSE=0|1`, `LARP_ALIAS_SHARE=0|1` (host copies of the
+  alias pool; on by default only under a 12 GiB budget).
+- `LARP_COMPACT_TEXTURES=always|0` (heap compaction).
+
+Not attempted: moving TLAS/BLAS builds to an async compute queue and changing
+refit-versus-rebuild cadence. The builds are recorded where the title builds
+them (its own cadence), and a queue change needs a measured baseline from the
+benchmark above first. The `rt_*` columns give that baseline.
+
 ## Known unfixed
 
 - #1601 #1553 #1487 #1757 (black blocks): #1614 and #1225 target causes in the
