@@ -890,25 +890,19 @@ impl Shader {
         nonuniform: bool,
         props: (u32, u32),
     ) -> V {
-        let compute = self.threads.is_some() && self.mesh.is_none();
-        let (index, nonuniform) = if nonuniform || matches!(index, V::Const(_)) {
-            (index, nonuniform)
-        } else if match super::lower::heap_nonuniform() {
-            super::lower::HeapNonuniform::None => false,
-            super::lower::HeapNonuniform::Compute => compute,
-            super::lower::HeapNonuniform::All => true,
-            super::lower::HeapNonuniform::Programs(list) => list.contains(&super::by_hash::current_hash()),
-        } {
-            (index, true)
-        } else if self.pixel
+        // Decide before lane scalarization so the descriptor index survives on every lane.
+        let nonuniform = nonuniform::for_index(index, nonuniform);
+        let index = if self.pixel
+            && !nonuniform
+            && !matches!(index, V::Const(_))
             && !super::lower::in_lane_pairs()
             && super::lower::heap_first_lane_enabled()
         {
             self.flags |= flags::WAVE_OPS;
             let i32t = self.t.i32;
-            (self.op(block, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[index]), false)
+            self.op(block, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[index])
         } else {
-            (index, false)
+            index
         };
         // a view index past the host heap (`set_view_heap_limit`) reads its null slot instead
         let limit = VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
