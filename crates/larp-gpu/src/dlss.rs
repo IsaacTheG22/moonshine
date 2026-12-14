@@ -1593,6 +1593,7 @@ fn set_eval_common(
     map.set_resource(c"Depth", depth);
     map.set_resource(c"MotionVectors", vectors);
     map.set_resource(c"ExposureTexture", exposure.unwrap_or(std::ptr::null_mut()));
+    let jitter = sanitize_jitter(jitter);
     map.set_f32(c"Jitter.Offset.X", jitter[0]);
     map.set_f32(c"Jitter.Offset.Y", jitter[1]);
     map.set_f32(c"MV.Scale.X", if scale[0] == 0.0 { 1.0 } else { scale[0] });
@@ -1603,7 +1604,40 @@ fn set_eval_common(
     map.set_u32(c"DLSS.Render.Subrect.Dimensions.Height", render[1]);
     map.set_f32(c"DLSS.Pre.Exposure", sanitize_pre_exposure(pre_exposure));
     map.set_f32(c"DLSS.Exposure.Scale", 1.0);
-    map.set_f32(c"FrameTimeDeltaInMsec", frame_ms);
+    map.set_f32(c"FrameTimeDeltaInMsec", sanitize_frame_ms(frame_ms));
+}
+
+/// Counts of inputs [`sanitize_jitter`] and [`sanitize_frame_ms`] replaced.
+static REPLACED: AtomicU64 = AtomicU64::new(0);
+
+fn replaced(what: &str, value: f32) {
+    if REPLACED.fetch_add(1, Relaxed) < 8 {
+        tracing::warn!("DLSS: the title passed {what} {value}, which DLSS cannot use; a safe value stands in (first 8 only)");
+    }
+}
+
+/// The jitter, with a NaN, an infinity or a value of a whole render size's
+/// magnitude (never a sub-pixel offset) replaced by 0: such a value poisons the
+/// history DLSS keeps and shows as grain or a smear that does not clear.
+fn sanitize_jitter(jitter: [f32; 2]) -> [f32; 2] {
+    jitter.map(|j| {
+        if j.is_finite() && j.abs() <= 16.0 {
+            j
+        } else {
+            replaced("a jitter of", j);
+            0.0
+        }
+    })
+}
+
+/// The frame's time where DLSS can use it (finite, above 0), else 1000/60 ms.
+fn sanitize_frame_ms(frame_ms: f32) -> f32 {
+    if frame_ms.is_finite() && frame_ms > 0.0 {
+        frame_ms
+    } else {
+        replaced("a frame time of", frame_ms);
+        1000.0 / 60.0
+    }
 }
 
 /// The title's pre-exposure where DLSS can use it (finite and above 0),
@@ -2055,6 +2089,18 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn jitter_and_frame_time_are_made_usable() {
+        assert_eq!(sanitize_jitter([0.25, -0.5]), [0.25, -0.5]);
+        assert_eq!(sanitize_jitter([f32::NAN, 1.0e6]), [0.0, 0.0]);
+        assert_eq!(sanitize_jitter([f32::INFINITY, -17.0]), [0.0, 0.0]);
+        assert_eq!(sanitize_frame_ms(16.6), 16.6);
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert!((sanitize_frame_ms(bad) - 1000.0 / 60.0).abs() < 1e-4);
+        }
+    }
     use super::{
         Console, DLSS, FSR, OWN, QUALITY, XESS, feature_request, scaled_size, native_allowed, perf_quality,
         resolved_scale, sanitize_pre_exposure,
