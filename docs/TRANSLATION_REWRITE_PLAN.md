@@ -499,3 +499,52 @@ the user's machine without launching the title.
 
 See the checklist section "Translation rewrite": topology A/B, wave-general A/B on the 16x16 shadow
 tiles, descriptor-clamp log, water outline capture. Each lists the exact steps and what to send back.
+
+---
+
+## 7. Added priorities (from the user, relayed by the coordinator)
+
+Base stays `skuza-oss/vodka`. `larpcity/larp` is a source of ideas; individual small fixes are cherry-picked
+only after checking they do not regress vodka's translation or visuals, each logged in `UPSTREAM.md`.
+Targets: ray tracing costs far less *because the translation is better*, 30-60 fps stable (target 40 fps
+with full RT on an RTX 5070 Ti, 16 GB), low VRAM and RAM, "as good as an official port". No quality
+setting is lowered to get there. All of it unmeasured until the bench pair exists; counters first.
+
+### 7.1 Workstream RT: acceleration structures and ray work
+
+Where the cost is (to be confirmed by the `rt_*` bench columns already in `LARP_BENCH_LOG`: `rt_tlas`,
+`rt_blas`, `rt_upd`, `rt_us`): host-side recording of BLAS/TLAS builds from the console's BVH data
+(`bvh.rs`, `rt.rs`), GPU time of builds, and ray work in the translated shaders.
+
+| id | item | design | switch | counter / test |
+| --- | --- | --- | --- | --- |
+| RT1 | Refit vs rebuild | A BLAS whose vertices moved but whose topology did not (skinned meshes, foliage) is *refitted* (`PERFORM_UPDATE`, needs `ALLOW_UPDATE` at first build) instead of rebuilt; rebuild every N refits or when a deformation metric (AABB growth ratio from the previous build) passes a bound. Today's policy is read from the title's flags; the plan adds a per-BLAS history (`last_build_frame`, `refits_since_build`, `aabb_volume`). | `LARP_RT_REFIT=0\|1` (default 0 until A/B) | unit tests of the policy as a pure function over a synthetic history; counters `rt_refit`, `rt_rebuild` |
+| RT2 | Build scheduling | Spread BLAS builds over frames under a per-frame GPU budget (microseconds, from `rt_us` history); builds not needed by this frame's TLAS instances (not in view, not in any ray's reach by distance class) are deferred. TLAS rebuilt only when an instance transform or the instance set changed (hash of the instance array), else the previous TLAS is reused. | `LARP_RT_SCHED=0\|1` | pure scheduler tests: budget respected, starvation bound (a deferred build waits at most K frames), deterministic order |
+| RT3 | Build batching | One `BuildRaytracingAccelerationStructure` list per batch with UAV barriers only between dependent builds (BLAS->TLAS), scratch from one ring, inline scratch addresses (the ported #1692/#1330/#1464 shapes). | existing opt-outs + `LARP_RT_BATCH=0` | barrier count per frame; scratch bytes high-water mark |
+| RT4 | Duplicate BLAS | Identical geometry (same vertex/index buffer ranges, same flags) shares one BLAS across instances and across frames, keyed by a content hash of the build inputs, with eviction by LRU on a memory budget. Saves both build time and BLAS VRAM. | `LARP_RT_BLAS_DEDUP=0\|1` | hit/miss counters; test of the key function (equal inputs equal key, one differing vertex differs) |
+| RT5 | Compaction | BLAS compaction after first build (`COMPACTION` flag, query compacted size, copy) for static geometry: typically halves BLAS VRAM. Done lazily on idle frames. | `LARP_RT_COMPACT=0\|1` | VRAM delta in bench log; correctness is the D3D12 contract |
+| RT6 | Ray work in translated shaders | Inline ray queries: ensure `RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH` for shadow rays, `SKIP_PROCEDURAL`/`FORCE_OPAQUE` where the console flags allow, early-out `TMax` from the shader's own bound, no committed-triangle getters outside a hit branch (known upstream PR shape). Pure translator change, checked by the module-level tests in 1.1. | `LARP_RT_FLAGS=0\|1` (part of the cache key) | emitted-instruction budget test over generated ray-query programs |
+| RT7 | Denoise cost | Local-shadow and reflection denoise passes read half-resolution history where the title's own pass already does; the translation must not add copies: audit the copy/barrier count of the RT pass range with the state cache (2.2). | none (audit) | `barriers` and copy counters per pass |
+
+Order: RT3 (mechanical, already partly ported), RT2 policy + tests, RT1 policy + tests, RT4 key + tests,
+RT6, RT5, RT7. Rollback: each switch off restores the code path of v0.7.2.
+
+### 7.2 Workstream MEM: low VRAM and RAM through the translation layer
+
+| id | item | design | switch | counter / test |
+| --- | --- | --- | --- | --- |
+| M1 | Shader and PSO dedup | Dedup translations by `~code` hash and PSOs by (root signature, shader hashes, state hash) so identical programs from different containers share one PSO; free CPU-side DXIL once the PSO is created and the disk cache holds it. | `LARP_PSO_DEDUP=0\|1` | `pso_deduped`, RAM trend |
+| M2 | Descriptor pooling | Host descriptor heaps sized from live use with a free-list; staging ring reused across frames; table content-hash reuse (2.2). | on | `descriptor_copies`, heap sizes |
+| M3 | Buffer / upload-heap reuse | One ring of upload memory per queue with fence-tracked reuse instead of per-copy allocations; reuse freed slab ranges for uploaded buffer objects (ported #1441 shape); coalesce returned heap ranges (#1607 shape). | existing `LARP_UPLOADED_SLAB_REUSE` | allocation count, upload bytes per frame |
+| M4 | Duplicate copies | Skip CPU texture copies after level zero is complete (#1703), filter stale vertex/index copies (#1737), avoid mirror copies of data the title re-sends unchanged (content hash on small buffers). | per item | `copies_skipped` |
+| M5 | Aliasing and residency | Placed resources in the alias pool with zero-on-discard (bug family 1.5), residency priorities per pool, evict least-recently-used texture mips first (paging); never evict a resource referenced by a pending list. | existing cardmem switches | `LARP_MEM_LOG`, growth watch |
+| M6 | Texture paging | Keep a mip tail resident, stream higher mips on demand within the budget (the title requests; our layer decides what stays), lowering the *resident* set not the title's quality setting. | existing streaming budget | `vram_used_mb` trend |
+| M7 | RAM | Release translated shader IR/DXIL after PSO creation; drop duplicate decompressed texture sources after upload; bounded caches with explicit byte caps and eviction logged. | per cache | `ram_private_mb` trend |
+
+### 7.3 Stable frame pacing
+
+Frame-time stability comes from removing *stalls* more than from raising the mean: the existing
+`LARP_STALL_TRACE`, `hitch:` breakdown and the `tr_*` counters locate them. Plan items that serve it:
+compile off the frame path (section 2.1), builds under a budget (RT2), no allocation on the draw path
+(2.2), translators off the title's cores (3.1). The pacing target (30/40/60 by hardware) is the existing
+frame clock in `frame.rs`; nothing here changes it.
