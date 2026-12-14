@@ -23,6 +23,10 @@ Updated as work lands. Plan: `TRANSLATION_REWRITE_PLAN.md`. "Unmeasured" means b
 
 - **M1 fuzz (IR level)** `larp-shader/tests/ir_fuzz.rs`: 2000 random scalar programs with if/else diamonds, wave32+64, built to SSA; checks single definition, defined reads, phi arity, pred/succ agreement. Passes. No DXIL module interpreter exists (would be needed to compare emitted code with `refexec`); that is the large remaining piece of M1.3. Next cheap step: an SSA evaluator over IR for the scalar subset, compared with `refexec::Wave` on the same random programs (checks `ir::build` + later passes preserve semantics).
 
+- **vodka #2067** (`structure.rs` `Bools::mk` index 0xEFFFFFFF): chain links outside the table now set `overflow` (translation fails, caller falls back) instead of panicking; test `chain_tests`. Root cause (a corrupted link after allocation failures) not reproduced; the guard is defensive.
+- **#2379** (prepare-shaders cache mismatch): `prepare.rs` already calls `settings::prepare_screen_effects` (v0.7.2), so screen-effect settings enter the key; no other mismatch found statically. Needs a game run to confirm (compare cache dir and `prepare_mode` logs).
+- #2404/#2396/#2429/#2370 are in the black-block family: bisect per kind (checklist).
+
 ## Next (resume here)
 1. Shader validation harness: module interpreter for differential tests (M1.3), then wave-pair differential (M1.4).
 2. by_hash inventory to general fixes (M1.6), each behind a switch.
