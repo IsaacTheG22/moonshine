@@ -6,6 +6,12 @@ the project (and the PR author in the commit trailer) when porting.
 
 ## Read this first
 
+**Priority (coordinator, from the user):** `skuza-oss/vodka` is our base and its issues come first; `larpcity/larp`
+and Kestrel are references for which bugs exist on that line and which fixes might be portable, not sources to
+merge wholesale. Vodka's most-reported NVIDIA bugs: device removed / BSOD (#1739, #715, #165, #333, #941, #56),
+slow texture streaming while driving (#1896), pipeline compile stalls (#1741, #1142), blocky shadows after 0.7.2
+(#2122), night black artifacts (#1723), keybinds/controls (#278, #1356, #1676), ultrawide (#1663, #1696, #508).
+
 - **`larpcity/larp` mass-closed its tracker on 2026-12-13** ("issue tracker reset for v1.4"). Of 3,485
   issues, 118 are open; thousands of older ones were closed *without* a fix. "Closed" below therefore
   means *not known fixed*. Reporters were told to re-file in the v1.4 umbrellas: #6615 crashes, #6616
@@ -183,25 +189,25 @@ larp `amd` 400 and `linux-proton` 261 issues; Arc 20. Shared root causes worth k
 
 Handed to `stability-perf` in `docs/BUG_HANDOFF_stability-perf.md`. Sources are GPL-3.0; credit them.
 
-| Idea | Source | What it does | In tree? |
-|---|---|---|---|
-| 16 MiB texture heaps with live compaction + "hurry" mode | JonathanMXO/vespera (Kestrel), commits "fix/minigame-vram-pressure", "fix/texture-level-churn" | Small heaps can be emptied and released; an evacuate mode after fast zone changes frees nearly empty heaps | no |
-| Release the idle card buffer heap past the target; log where free heap space sits | vespera `fix/release-idle-buffer-heap` | stops idle 128 MiB+ heaps pinning VRAM | no (check hostmem) |
-| Cut a small card's placed buffers from 32 MiB heaps | vespera `fix/placed-buffer-heaps`; larp #3571, #5100 `LARP_CARD_HEAP_MB` | less slack per heap | no |
-| Fed heap written in place in a GPU_UPLOAD heap, feed lock released | vespera (`LARP_FED_IN_PLACE`, `LARP_FED_UNLOCKED`); larp #2456 (GPU scatter), #4042 (staging arenas in ReBAR) | removes a full copy per frame and the RAM mirror | no |
-| Alias pool shared by need, placed only in live heaps | larp #6272, #6148, vespera `fix/alias-pool-old-heaps`; larp #6604 skip per-frame zero-fill for clearable pool textures | saves ~2.5 GB at native 4K on 12 GB cards | partial (check) |
-| Tiered WDDM residency priorities (alias pool, fed heap HIGH) | larp #1450, #4684, #6086, vespera `keep alias pool heaps at HIGH` | stops the OS evicting hot heaps over budget (the #3789 collapse) | `SetResidencyPriority` exists in mips.rs, poolheap.rs |
-| Reactive VRAM pressure governor | larp #4310 (`LARP_VRAM_GOVERNOR`) | trims kept mips as the budget is approached | no |
-| Kept-mip trim cap / shrink near the wall / dedupe coarser mip sets by content | larp #4834, #3634, #2784, vespera "shrinking mip cache" | gives back mip memory without dropping texture detail | partial (`cardmem.rs`) |
-| Sweep shader-visible descriptor slots for ended views | larp #2640, #3438 | stops view-slot leaks (black textures at slot 606k) | no |
-| Pack small host copies and mirrored shadow copies in shared slabs | larp #3169, #5400, #1717 | fewer tiny heaps | `ownedslab` exists |
-| Opt-in placed heaps for committed render targets | larp #4573 | placed RT memory can be aliased | no |
-| Commit streamed geometry whole in VRAM on >=14 GiB cards | larp #5499 | removes upload churn on a 16 GB 5070 Ti | no |
-| Pipeline residency options (keep mesh pipelines, map catalogs instead of copying) | larp #2443, #915, #1945 | fewer in-play waits, lower RAM for catalogs | `LARP_KEEP_GRAPHICS_PIPELINES`, `LARP_PRELOAD` |
-| Shadow snapshot pool cap, intermediate scratch chunk tier | larp #1434, #6050 | bounds RAM | no |
-| Title-memory read contention: shared lock and per-64 KiB alias set | larp #6529 / PR #1260 (89x on a microbench) | lower CPU in safecopy/titleviews | no |
-| ZonX low-VRAM streaming audit | larp #6734 (links to the ZonX project) | list of proven streaming/pacing changes | not examined |
-| Stream-budget lending while the title waits on its streaming pause | larp #2203 | removes the deadlock-adjacent waits | not checked |
+| Idea | Source | What it does | In tree? | Size |
+|---|---|---|---|---|
+| 16 MiB texture heaps with live compaction + "hurry" mode | JonathanMXO/vespera (Kestrel), commits "fix/minigame-vram-pressure", "fix/texture-level-churn" | Small heaps can be emptied and released; an evacuate mode after fast zone changes frees nearly empty heaps | no | not small |
+| Release the idle card buffer heap past the target; log where free heap space sits | vespera `fix/release-idle-buffer-heap` | stops idle 128 MiB+ heaps pinning VRAM | no (check hostmem) | small |
+| Cut a small card's placed buffers from 32 MiB heaps | vespera `fix/placed-buffer-heaps`; larp #3571, #5100 `LARP_CARD_HEAP_MB` | less slack per heap | no | small |
+| Fed heap written in place in a GPU_UPLOAD heap, feed lock released | vespera (`LARP_FED_IN_PLACE`, `LARP_FED_UNLOCKED`); larp #2456 (GPU scatter), #4042 (staging arenas in ReBAR) | removes a full copy per frame and the RAM mirror | no | not small |
+| Alias pool shared by need, placed only in live heaps | larp #6272, #6148, vespera `fix/alias-pool-old-heaps`; larp #6604 skip per-frame zero-fill for clearable pool textures | saves ~2.5 GB at native 4K on 12 GB cards | partial (check) | medium |
+| Tiered WDDM residency priorities (alias pool, fed heap HIGH) | larp #1450, #4684, #6086, vespera `keep alias pool heaps at HIGH` | stops the OS evicting hot heaps over budget (the #3789 collapse) | `SetResidencyPriority` exists in mips.rs, poolheap.rs | small |
+| Reactive VRAM pressure governor | larp #4310 (`LARP_VRAM_GOVERNOR`) | trims kept mips as the budget is approached | no | medium |
+| Kept-mip trim cap / shrink near the wall / dedupe coarser mip sets by content | larp #4834, #3634, #2784, vespera "shrinking mip cache" | gives back mip memory without dropping texture detail | partial (`cardmem.rs`) | medium |
+| Sweep shader-visible descriptor slots for ended views | larp #2640, #3438 | stops view-slot leaks (black textures at slot 606k) | no | small |
+| Pack small host copies and mirrored shadow copies in shared slabs | larp #3169, #5400, #1717 | fewer tiny heaps | `ownedslab` exists | small |
+| Opt-in placed heaps for committed render targets | larp #4573 | placed RT memory can be aliased | no | medium |
+| Commit streamed geometry whole in VRAM on >=14 GiB cards | larp #5499 | removes upload churn on a 16 GB 5070 Ti | no | small |
+| Pipeline residency options (keep mesh pipelines, map catalogs instead of copying) | larp #2443, #915, #1945 | fewer in-play waits, lower RAM for catalogs | `LARP_KEEP_GRAPHICS_PIPELINES`, `LARP_PRELOAD` | small |
+| Shadow snapshot pool cap, intermediate scratch chunk tier | larp #1434, #6050 | bounds RAM | no | small |
+| Title-memory read contention: shared lock and per-64 KiB alias set | larp #6529 / PR #1260 (89x on a microbench) | lower CPU in safecopy/titleviews | no | medium |
+| ZonX low-VRAM streaming audit | larp #6734 (links to the ZonX project) | list of proven streaming/pacing changes | not examined | not small (audit) |
+| Stream-budget lending while the title waits on its streaming pause | larp #2203 | removes the deadlock-adjacent waits | not checked | small |
 
 ## Needs in-game evidence
 
