@@ -198,3 +198,8 @@ Queued (needs your in-game evidence before code; see the plan section 1.5):
 1. 16x16 black local-shadow blocks: take a screenshot where they appear, then the same spot with F10 local shadows Low, and with `LARP_RT=off`. Note whether the block edges align to 16 px of the *screen* (render grid) or move with the camera. Send both screenshots and the `LARP_DEBUG_RT_SHADOW` line.
 2. Water neon outline: one screenshot at the dock, one with `LARP_ALIAS_SHARE=0`.
 3. Black textures at night: run once with `LARP_LOG=info` and send any `descriptor slot clamped` lines (added when the clamp telemetry lands; not yet in the build).
+
+### Promoted bindings default OFF (vodka #2171 black blocks)
+- A/B: run the same scene with the default (promotion off) and with `LARP_PROMOTE_BINDINGS=1`.
+- Check: are the black rectangular blocks gone by default? Any fps or `thin_wait_ms` change (unmeasured so far)?
+- Related: possibly the same family as the RT-shadow 16x16 tile blocks (#1601). If blocks vanish only with promotion off, the cause is in the promotion pass.

@@ -548,3 +548,8 @@ Frame-time stability comes from removing *stalls* more than from raising the mea
 compile off the frame path (section 2.1), builds under a budget (RT2), no allocation on the draw path
 (2.2), translators off the title's cores (3.1). The pacing target (30/40/60 by hardware) is the existing
 frame clock in `frame.rs`; nothing here changes it.
+
+## 8. Scope change (coordinator, after v0.7.3)
+- cpu-perf owns thread pools/topology, `list/thin.rs`, submission, descriptors and pipeline scheduling. rt-perf owns `bvh.rs`, `rt.rs`, rr and shadow. Sections 3 and 7 (RT) of this plan are handed to them; `larp-core/topology.rs` and `rtpolicy.rs` are inputs for them, not mine to wire.
+- I keep: shader translator (larp-shader emit, by_hash replaced by general fixes, validation harness), the Series-X parity checklist, upstream merges, and translation-side VRAM/RAM items (shader/PSO dedup).
+- Black-block link: vodka #2171 (v0.7.2, NVIDIA) goes away with `LARP_PROMOTE_BINDINGS=0`, now the default. It may share a cause with the RT-shadow tile blocks (#1601 family). Next: find the failing promotion in the pass (bisect by promoted kind: CBV, SRV, table SRV, sampler, table UAV, packed shift) so it can be re-enabled per pass.
