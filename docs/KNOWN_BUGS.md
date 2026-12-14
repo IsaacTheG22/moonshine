@@ -159,7 +159,7 @@ not-planned with no fix; **fixed** = a merged fix exists. "In tree" says whether
 | Issues | Symptom | Hardware | Upstream | In tree | Owner | Hypothesis |
 |---|---|---|---|---|---|---|
 | vodka #1696, #1724, #1663; larp #4823 | No 21:9/32:9 resolutions in the menu or launcher; ultrawide mode renders at 1968x832 with DLSS (render size is a scale of the monitor's own size, launcher resolution ignored) | RTX 3080 Ti | open/closed | **this session** adds 2560x1080, 3840x1600, 5120x1440, 5120x2160 to the Resolution setting (`crates/larp-game/src/settings.rs`); backbuffer budgets for them were already tested | this session + menu | `auto_res` of the ultrawide patches picks the monitor size when no explicit size is set |
-| larp #3749 | `LARP_HDR=1` falls back to SDR when adapter 0 output 0 is not the HDR display | multi-monitor | open (`fix-in-flight`) | *unchecked* | runtime (hdr.rs) | pick the output that presents |
+| larp #3749 | `LARP_HDR=1` falls back to SDR when adapter 0 output 0 is not the HDR display | multi-monitor | open (`fix-in-flight`) | **already in tree**: `hdr.rs` `output_desc` scans every adapter's outputs and prefers an HDR one (tested) | n/a | |
 | vodka #1663, larp #2923 | HUD/markers off on ultrawide | RTX 3080 Ti, 5080 | open | partial | input (prompts) | see above |
 | larp #5276 | Render scale 1/1 is not native | any | closed | not checked | runtime | |
 | vodka #508 | Ghosting at 7680x2160 | RTX 5090D | open | | runtime | |
@@ -215,3 +215,11 @@ Everything above marked "not checked" for behaviour, plus: the new Resolution en
 need one start each to confirm the patches and the back-buffer budget), the 45/50/72/90/120 caps (the title's
 game clock steps are tied to the cap, so check physics and cutscene speed at 90/120), and whether the DSP and task-queue
 fixes change any audio or sequence behaviour. Never launch from an automated session.
+
+## Fixed later in this session (2026-12-14)
+
+- Launcher updater could not verify any Moonshine release: the build-stamp scanner still searched for a leading `V` (VODKA) and, once fixed, the runtime's upper-case `MOONSHINE-BUILD-ID` did not match the launcher's `Moonshine-BUILD-ID`. Both are now read case-insensitively; 3 failing tests fixed (`launcher/src-tauri/src/updater/history.rs`).
+- Launcher `skip_intro` now defaults to off; the Game tab already had the toggle.
+- New "Prepare report" button in the launcher console: zips launcher/play/crash logs (account name redacted) into `logs/moonshine-report-<time>.zip`; nothing is sent (`launcher/src-tauri/src/report.rs`).
+- Pagefile/commit-limit: the runtime already reads `ullAvailPageFile` (`host.rs`) and the launcher's PC Setup has a pagefile fix; no further deadlock was reproducible from reports without logs.
+- Known failing at HEAD, not ours: launcher `npm test` localization check lacks translations for 'Skip intro', 'Menu animations', 'Menu size', 'Menu surface opacity' (strings from the menu work).
