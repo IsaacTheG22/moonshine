@@ -20,6 +20,8 @@ mod submitahead;
 pub mod framewaits;
 mod benchlog;
 mod rtdiag;
+#[cfg_attr(not(test), allow(dead_code))]
+mod rtpolicy;
 mod rtpool;
 mod rtsched;
 mod growth;

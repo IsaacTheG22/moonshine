@@ -84,12 +84,10 @@ rt_tlas_asked`, changed share), then `p99_ms` and `rt_us`, then screenshots for 
 
 ## 6. Status (resume here)
 
-Done: TLAS skip (`LARP_RT_TLAS_SKIP`), counters (`rt_inst`, `rt_inst_changed`, `rt_tlas_asked`, `rt_tlas_skipped`, `rt_blas_repeat`), `refit_budget` policy (tested, unwired).
+Done, wired, off by default (unmeasured): TLAS skip (`LARP_RT_TLAS_SKIP`), build-scratch pool (`LARP_RT_SCRATCH_POOL=1`; `rtpool.rs`, returns a buffer only via `host::retire` after the list reset; covers the layer's own scratch of rehydrate calls only, since decoded/instance buffers end in a shader-resource state and the title's scratch is the title's), counters (`rt_inst`, `rt_inst_changed`, `rt_tlas_asked`, `rt_tlas_skipped`, `rt_blas_repeat`).
 
-Next, in order, each blocked on the baseline counters from the checklist ("RT scheduler") unless noted:
-1. Scratch/decode pooling: `buffer()` makes a committed/heap buffer per call for decoded inputs, instance tables and layer scratch, kept by the list (`l.keep`). A pool needs a retire point (`host::retire`) so a buffer returns only after its list ran; write that with a unit test on the pool's size classes first (no GPU needed).
-2. BLAS dedup/reuse: needs `rt_blas_repeat` > 0 in the baseline; a CPU hash cannot see GPU-written vertices.
-3. Cadence wiring (`refit_budget`): needs full-size placement for promoted updates (`placed`, `C_LARGER`).
-4. Instance culling before TLAS build: needs the pass range from the title's dispatch; no evidence yet that culling helps beyond skip.
-5. Traversal flags, async compute overlap, SER: see section 3 items 6-8; evidence first.
-6. Correctness bugs (section 4): need screenshots.
+Done as tested pure functions, NOT wired (no switch exists yet), in `rtpolicy.rs`: `rebuild_due` (cadence by churn; wiring needs full-size placement for a promoted update, `placed`/`C_LARGER`), `cull` + `probe_of` (instance culling by pass reach; wiring needs the pass range from the title's dispatch and a per-BLAS radius, neither known to the layer), `ray_flags` (flag table; the layer does not emit the title's ray flags: it needs the translator, `larp-shader/src/emit`, and a per-pass classification).
+
+BLAS cache keyed by CPU hash: not done. Vertex and index contents are CPU-visible only for static geometry the title wrote; skinned data is GPU-written. `rt_blas_repeat` (same layout rebuilt in full) is the evidence counter; a content hash is only worth writing if it is large.
+
+Next: baseline counters decide. If `rt_blas_repeat` is high, write the content hash for CPU-visible sources and count the rest. Otherwise wire cadence, then culling, once their inputs exist.
