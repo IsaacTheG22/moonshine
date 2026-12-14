@@ -91,3 +91,9 @@ Done as tested pure functions, NOT wired (no switch exists yet), in `rtpolicy.rs
 BLAS cache keyed by CPU hash: not done. Vertex and index contents are CPU-visible only for static geometry the title wrote; skinned data is GPU-written. `rt_blas_repeat` (same layout rebuilt in full) is the evidence counter; a content hash is only worth writing if it is large.
 
 Next: baseline counters decide. If `rt_blas_repeat` is high, write the content hash for CPU-visible sources and count the rest. Otherwise wire cadence, then culling, once their inputs exist.
+
+## 7. Third-pass reports routed here (no code change; evidence needed)
+
+- #2435 (openNR GPU hang 0x887A0006 on RTX 4090, NR off by default): NR path is `dlss/nr*`, not RT builds. Needs the log around the hang and whether `LARP_RT=off` still hangs; check NR scratch/barriers then.
+- #2383 (blocky reflections, smearing): same family as section 4; needs a screenshot with `LARP_RT_TLAS_SKIP` unset and `LARP_PROMOTE_BINDINGS` A/B.
+- #2363 (recurring DLSS FG / RR warnings): the report's log lines are needed to say if it is noise. RR warns only after consecutive NGX refusals (`rr.rs:440`) and per-frame `dlss.rs` upscaler-validate lines are opt-in (`LARP_UPSCALER_VALIDATE`); FG warnings are mostly said-once. Ask for the exact text.
