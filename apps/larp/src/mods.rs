@@ -190,7 +190,7 @@ pub fn start_ultrawide(game_dir: Option<&Path>) {
 }
 
 /// The Resolution option's size (`LARP_RESOLUTION`) when the title's own
-/// mode list lacks it (3440x1440 or a 16:10 preset). These sizes need
+/// mode list lacks it (16:10 or 21:9 and wider). These sizes need
 /// [`larp_ultrawide`]'s any-resolution patches, which this then starts
 /// with that size whatever the Ultrawide toggle says.
 fn unlisted_resolution() -> Option<(u32, u32)> {

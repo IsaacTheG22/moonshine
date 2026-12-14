@@ -86,6 +86,15 @@ pub enum Target {
     TrafficDensity,
     /// F9 performance overlay size relative to the monitor's text scale.
     PanelScale,
+    /// Skip the opening logos and intro movies: 0 plays them (default), 1
+    /// skips them. Read at the launch.
+    SkipIntro,
+    /// The F10 menu's animations: 0 off (reduced motion), 1 on (default).
+    MenuAnimations,
+    /// The F10 menu's size, 0.75 to 1.5 (default 1).
+    MenuScale,
+    /// How solid the F10 menu's glass surfaces are, 0.6 to 1 (default 1).
+    MenuOpacity,
 }
 
 impl Target {
@@ -113,6 +122,9 @@ impl Target {
             Target::DisplayMode => Some("borderless"),
             Target::Hdr => Some("off"),
             Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::PanelScale => Some("100%"),
+            Target::SkipIntro => Some("off"),
+            Target::MenuAnimations => Some("on"),
+            Target::MenuScale | Target::MenuOpacity => Some("100%"),
         }
     }
 
@@ -140,7 +152,11 @@ impl Target {
             | Target::Hdr
             | Target::CrowdDensity
             | Target::TrafficDensity
-            | Target::PanelScale => false,
+            | Target::PanelScale
+            | Target::SkipIntro
+            | Target::MenuAnimations
+            | Target::MenuScale
+            | Target::MenuOpacity => false,
         }
     }
 }
@@ -402,11 +418,15 @@ pub const SETTINGS: &[Setting] = &[
         // camera, the UI and the render pools its aspect.
         target: Target::OutputSize { width_at: 0x654, height_at: 0x658 },
         choices: &[
+            c("5120x2160", size(5120, 2160)),
+            c("5120x1440", size(5120, 1440)),
             c("3840x2400", size(3840, 2400)),
             c("3840x2160", size(3840, 2160)),
+            c("3840x1600", size(3840, 1600)),
             c("3440x1440", size(3440, 1440)),
             c("2560x1600", size(2560, 1600)),
             c("2560x1440", size(2560, 1440)),
+            c("2560x1080", size(2560, 1080)),
             c("1920x1200", size(1920, 1200)),
             c("1920x1080", size(1920, 1080)),
             c("1680x1050", size(1680, 1050)),
@@ -446,7 +466,19 @@ pub const SETTINGS: &[Setting] = &[
         // target interval and the game timer's least step from it at
         // every apply.
         target: field(0x660, Kind::U32),
-        choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0)],
+        // The file and LARP_FRAME_RATE take any whole number 1..=1000; the
+        // menu offers the usual steps (upstream larpcity/larp #2447).
+        choices: &[
+            c("20", 20.0),
+            c("30", 30.0),
+            c("40", 40.0),
+            c("45", 45.0),
+            c("50", 50.0),
+            c("60", 60.0),
+            c("72", 72.0),
+            c("90", 90.0),
+            c("120", 120.0),
+        ],
         when: When::Now,
         env: Some("LARP_FRAME_RATE"),
     },
@@ -802,6 +834,46 @@ pub const SETTINGS: &[Setting] = &[
         when: When::Now,
         env: Some("LARP_PANEL_SCALE"),
     },
+    Setting {
+        key: "skip_intro",
+        page: Page::Picture,
+        label: "Skip intro",
+        about: "Skip the opening logos and intro movies.",
+        target: Target::SkipIntro,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Start("the intro plays before the menu can be opened"),
+        env: None,
+    },
+    Setting {
+        key: "menu_animations",
+        page: Page::Picture,
+        label: "Menu animations",
+        about: "Slides, fades and eased scrolling in this menu. Off is reduced motion: changes appear at once.",
+        target: Target::MenuAnimations,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "menu_scale",
+        page: Page::Picture,
+        label: "Menu size",
+        about: "The size of this menu on the screen, on top of the automatic fit to the output.",
+        target: Target::MenuScale,
+        choices: &[c("75%", 0.75), c("90%", 0.9), c("100%", 1.0), c("110%", 1.1), c("125%", 1.25), c("150%", 1.5)],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "menu_opacity",
+        page: Page::Picture,
+        label: "Menu surface opacity",
+        about: "How solid the menu's glass cards are: lower shows more of the panel's depth.",
+        target: Target::MenuOpacity,
+        choices: &[c("60%", 0.6), c("70%", 0.7), c("80%", 0.8), c("90%", 0.9), c("100%", 1.0)],
+        when: When::Now,
+        env: None,
+    },
     untested("desired_fps", "Desired frame rate", "A frame rate the title keeps beside the cap; no reader of it was found.", 0x49c, Kind::U32, &[c("30", 30.0), c("40", 40.0), c("60", 60.0)], When::Now),
     untested("directional_shadow_quality", "Sun shadow quality", "Quality of the sun's shadows.", 0x4a0, Kind::I32, QUALITY, When::Reset),
     untested("global_illumination_quality", "Global illumination quality", "Quality of the global illumination.", 0x4a8, Kind::I32, QUALITY, When::Reset),
@@ -919,9 +991,10 @@ mod tests {
             let (w, h) = size_of(c.value);
             assert_eq!(c.text, format!("{w}x{h}"));
             assert_eq!(output_choice(&c.text.to_uppercase()), Some((w, h)));
-            // Only offer unlisted sizes covered by the hosted patches.
+            // Only offer unlisted sizes covered by the hosted patches: 16:10
+            // or 21:9 and wider (2560x1080, 3440x1440, 3840x1600, 5120x1440, 5120x2160).
             if !title_lists(w, h) {
-                assert!(w * 10 == h * 16 || (w, h) == (3440, 1440), "{w}x{h}");
+                assert!(w * 10 == h * 16 || w * 9 >= h * 21, "{w}x{h}");
                 assert!((640..=7680).contains(&w) && (360..=4320).contains(&h));
             }
         }
@@ -973,6 +1046,26 @@ mod tests {
             assert_eq!(choice.text, format!("{percent}%"));
             assert_eq!(choice.value, f64::from(percent) / 100.0);
         }
+    }
+
+    #[test]
+    fn ultrawide_sizes_are_offered_and_ordered() {
+        for (w, h) in [(2560, 1080), (3840, 1600), (5120, 1440), (5120, 2160)] {
+            assert_eq!(output_choice(&format!("{w}x{h}")), Some((w, h)));
+            assert!(!title_lists(w, h));
+        }
+    }
+
+    #[test]
+    fn frame_rate_choices_ascend_and_stay_in_the_files_range() {
+        let def = SETTINGS.iter().find(|s| s.key == "frame_rate").unwrap();
+        let v: Vec<f64> = def.choices.iter().map(|c| c.value).collect();
+        assert!(v.windows(2).all(|p| p[0] < p[1]));
+        assert!(v.iter().all(|f| (1.0..=1000.0).contains(f)));
+        for c in def.choices {
+            assert_eq!(c.text, format!("{}", c.value as u32));
+        }
+        assert!(v.contains(&60.0) && v.contains(&40.0));
     }
 
     #[test]
