@@ -41,6 +41,9 @@ pub const NEXT_PAGE: u32 = 0x80;
 pub const TOGGLE: u32 = 0x100;
 /// F7 switches the `first_person` option even when the menu is closed.
 pub const FIRST_PERSON: u32 = 0x200;
+/// The pad's triggers: the list scrolls a page up or down.
+pub const SCROLL_UP: u32 = 0x400;
+pub const SCROLL_DOWN: u32 = 0x800;
 
 const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 /// A direction held repeats after this, then this often.
@@ -900,7 +903,9 @@ fn act_on(s: &mut State, act: u32) {
         }
         return;
     }
-    if act & UP != 0 {
+    if act & (SCROLL_UP | SCROLL_DOWN) != 0 {
+        s.menu.cursor[page] = walk(&list, at, act & SCROLL_DOWN != 0, PAGE_STEP);
+    } else if act & UP != 0 {
         s.menu.cursor[page] = step_cursor(&list, at, -1);
     } else if act & DOWN != 0 {
         s.menu.cursor[page] = step_cursor(&list, at, 1);
@@ -1576,6 +1581,21 @@ mod tests {
         assert_eq!(entries(&s, 0).len(), before);
         let (_, list, at) = view(&s);
         assert!(matches!(list[at], Entry::Opt(_)), "the cursor moves onto the row under the title");
+        cleanup(s);
+    }
+
+    #[test]
+    fn the_triggers_scroll_a_page_and_skip_intro_round_trips_the_file() {
+        let mut s = state_with("[picture]\nskip_intro = on\n", "trig");
+        s.menu.page = 3;
+        let (_, _, at) = view(&s);
+        act_on(&mut s, SCROLL_DOWN);
+        assert!(view(&s).2 > at);
+        act_on(&mut s, SCROLL_UP);
+        assert_eq!(view(&s).2, at);
+        let def = SETTINGS.iter().find(|d| d.key == "skip_intro").unwrap();
+        assert_eq!(parse(def, "on").unwrap(), toggle_pick(def, true));
+        assert_eq!(parse(def, "off").unwrap(), toggle_pick(def, false));
         cleanup(s);
     }
 
