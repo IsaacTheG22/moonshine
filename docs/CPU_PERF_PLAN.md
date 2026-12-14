@@ -191,3 +191,17 @@ to build, with a run that takes about ten minutes.
 
 `LARP_CPU_*` variables are excluded from the pipeline manifest identity (they change no
 pipeline description), so toggling them does not invalidate the warm manifest.
+
+## 8. Status (resume here after a restart)
+
+Done (pushed): plan and findings (sections 1-6), `LARP_CPU_PIPELINE_SCALE`, `LARP_CPU_SOFT_SETS`,
+`<bench>.cpu.csv` counters, checklist C0-C6.
+
+Use now for startup, no code needed (existing switch, unmeasured): `LARP_LAZY_PIPELINES=1` in
+`env.ps1` queues only the drawn history (about 5.5k plus variants) instead of 84k, plus
+`LARP_CPU_PIPELINE_SCALE=1` for 12 instead of 8 workers.
+
+Next, in order: (1) `prepare` makes the real drawn-history pipelines and blobs (§5); (2) per-worker
+deques with stealing in `list/thin.rs` behind `LARP_CPU_STEAL=1`, event-driven submit wait; (3) lookup
+cache and arena in `host.rs` prepare after `.cpu.csv` evidence (C0); (4) `Plan.compile/storage` for
+pipeline, dstorage and mip workers.
