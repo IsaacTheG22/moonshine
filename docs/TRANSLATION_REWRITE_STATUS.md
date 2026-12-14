@@ -11,11 +11,17 @@ Updated as work lands. Plan: `TRANSLATION_REWRITE_PLAN.md`. "Unmeasured" means b
 - **Counters**: `tr_threads`, `tr_busy_ms`, `tr_lists` appended to `LARP_BENCH_LOG`.
 - **M1.2 (part) reference interpreter** `crates/larp-shader/tests/refexec.rs`: scalar ALU with SCC semantics, branches, EXEC and saveexec, VALU int/f32, compares to lane masks, `v_cndmask`, `readfirstlane` (empty-EXEC rule), 11 tests. Test-only, outside the translator's cache key.
 
+- **RT policies** `larp-core::rtpolicy` (refit vs rebuild, build scheduling under a budget with a starvation bound, BLAS sharing key): pure, 6 tests, **not wired** to `rt.rs` yet (plan 7.1 RT1/RT2/RT4).
+- Full workspace: `cargo check --workspace --tests` warning-free, `cargo test --workspace` 1984 passed, 0 failed (on the merge branch at push time).
+
 ## In progress
 
 - Differential comparison of the interpreter against the emitted module (M1.3) needs a module interpreter: not started.
 
 ## Not started
+
+Wiring `rtpolicy` into `rt.rs` behind `LARP_RT_REFIT` / `LARP_RT_SCHED` / `LARP_RT_BLAS_DEDUP`; the list of v0.7.2-era ports still to hand-check is in `UPSTREAM.md`.
+
 
 M1.1 coverage table over all opcode names, M1.4 wave-pair differential, M1.6 by_hash allow-lists to checked preconditions, M1.7 `WaveModel`, section 2 efficiency items, M3.3 job system, M3.2b-d compile/storage/placement wiring.
 
