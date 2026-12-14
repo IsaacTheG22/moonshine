@@ -222,7 +222,7 @@ fixes change any audio or sequence behaviour. Never launch from an automated ses
 - Launcher `skip_intro` now defaults to off; the Game tab already had the toggle.
 - New "Prepare report" button in the launcher console: zips launcher/play/crash logs (account name redacted) into `logs/moonshine-report-<time>.zip`; nothing is sent (`launcher/src-tauri/src/report.rs`).
 - Pagefile/commit-limit: the runtime already reads `ullAvailPageFile` (`host.rs`) and the launcher's PC Setup has a pagefile fix; no further deadlock was reproducible from reports without logs.
-- Known failing at HEAD, not ours: launcher `npm test` localization check lacks translations for 'Skip intro', 'Menu animations', 'Menu size', 'Menu surface opacity' (strings from the menu work).
+- Launcher localization test: the four menu strings ('Skip intro', 'Menu animations', 'Menu size', 'Menu surface opacity') are now translated in all 12 languages; launcher rebuilt from upstream v0.7.3 (`30b33c4`), `npm test` 156 pass.
 
 ## Second pass: newest skuza-oss/vodka issues (2026-12-14 16:30)
 
@@ -244,3 +244,25 @@ Other new vodka items:
 | #2094, #1991, #1988 | VRAM climbs, 8 GB runs out, 30 to 10 fps after 1.5 h | see VRAM/RAM section | runtime |
 | #2091 | translator threads above normal priority cost 8% on a busy 8-core CPU | not checked | translation |
 | #1996/#2174/#2175 etc. | empty or non-actionable reports | n/a | n/a |
+
+## Third pass: newest skuza-oss/vodka issues (open #2359 to #2437, 2026-12-14)
+
+About 60 new open issues, most v0.7.3. AMD and Linux/Proton reports (#2437, #2436, #2433, #2428, #2427, #2423, #2416, #2409, #2408, #2402, #2430, #2385, #2369) are out of scope here (NVIDIA only, Windows only) and not listed further. NVIDIA-relevant ones:
+
+| Issues | Symptom | Status in tree | Owner |
+|---|---|---|---|
+| #2380, #2381, #2405, #2406, #2420, #2421, #2371 | v0.7.3 slower than v0.7.2 / v0.7.1: FPS down, stutter, plastic low-res textures on 6 GB cards (RTX 4050 Laptop, 4080 SUPER, 5070 Ti, older 4C/8T CPUs) | not reproduced here; our tree has the v0.7.3 merge. Needs a bisect with the benchmark log (`benchlog`) | stability-perf, cpu-perf, rt-perf |
+| #2359, #2378 | VRAM creep on 6 GB; 170-340 ms `gpu_wait_ms` stalls and +408 MB geometry at one spot (gas station) | growth watch now also logs a `health:` line every 5 minutes (`804f661`) to date the creep | stability-perf |
+| #2435 | GPU hang 0x887A0006 with openNR (DLSS 5 NR compat) on RTX 4090 in cinematic/underwater passes | NR is off by default; hang is in the NR path or its memory use | upstream-rewrite (shader/NR), stability-perf |
+| #2404, #2383, #2396, #2429, #2370 | black squares instead of shadows; blocky reflections and smearing; flickering textures "are back"; tree LOD flicker; wrong interior lighting | same family as the promoted-bindings black blocks (see Second pass); A/B with `LARP_PROMOTE_BINDINGS=0` (default is OFF in our tree since `dfd08a5`) | upstream-rewrite |
+| #2399, #2431, #2361, #2366, #2393, #2390, #2389, #2395 | crashes: 0x80000003 in `larp-image` world entry; after leaving a police search zone; at loading; in a gunfight; driver reset / device hung | no logs in most; ask for crash bundle (launcher Prepare report now makes one) | translation / runtime |
+| #2379 | Launcher "Prepare shaders" took 8 min, then the game translated everything again | launcher prepare flow and the in-game cache key may disagree (cache dir, console profile, or promoted sidecars); needs the launcher log | launcher (this session), translation |
+| #2363 | recurring DLSS FG / Ray Reconstruction warnings | log noise or real? needs log | runtime |
+| #2362 | ultrawide 3440x1440: map stretched | Moonshine offers more ultrawide sizes (`settings.rs`); the map stretch is a UI scaling item | menu / translation |
+| #2403 | wants the CPU worker RAM limit able to be turned off (pipeline compile too slow) | no setting exists; the limit protects the commit limit | stability-perf (design) |
+| #2397 | runtime files all in the root folder; wants `runtimes/dlss`, `fsr`, ... | packaging change, not planned | launcher (later) |
+| #2411 | visual bug in any overlay menu (RTX 3060 laptop, v0.7.2) | the menu is being replaced by the bespoke window | menu |
+| #2387 | updater aborts when saves is a junction/symlink | **fixed here** (`e752652`) | this session |
+| #2360, #2394, #2376 | feature requests: NR on F6, controller hotkeys, speed-adaptive streaming | not planned | n/a |
+| #2368 | antivirus flags the build as risky | expected for injection tools; sign releases | coordinator |
+| #2401, #2400, #2419, #2417, #2382, #2391, #2367, #2398 | install questions, no log / not actionable | n/a | n/a |
