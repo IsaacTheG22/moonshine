@@ -351,6 +351,12 @@ mod host {
         Some(raw)
     }
 
+    pub fn pin_current_thread(mask: u64) -> bool {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadAffinityMask};
+        // SAFETY: a pseudo handle for this thread.
+        mask != 0 && unsafe { SetThreadAffinityMask(GetCurrentThread(), mask as usize) } != 0
+    }
+
     /// The running host, read once.
     pub fn detect() -> &'static Topology {
         static HOST: OnceLock<Topology> = OnceLock::new();
@@ -367,6 +373,9 @@ mod host {
 #[cfg(not(all(windows, target_arch = "x86_64")))]
 mod host {
     use super::*;
+    pub fn pin_current_thread(_: u64) -> bool {
+        false
+    }
     pub fn detect() -> &'static Topology {
         static HOST: std::sync::OnceLock<Topology> = std::sync::OnceLock::new();
         HOST.get_or_init(|| Topology::flat(std::thread::available_parallelism().map_or(8, |n| n.get())))
@@ -376,6 +385,12 @@ mod host {
 /// The running host's topology, read once.
 pub fn detect() -> &'static Topology {
     host::detect()
+}
+
+/// Restricts the calling thread to the logical processors of `mask` (group 0).
+/// False when the mask is empty or the system refuses; never panics.
+pub fn pin_current_thread(mask: u64) -> bool {
+    host::pin_current_thread(mask)
 }
 
 /// The plan for the running host with the environment's overrides, decided

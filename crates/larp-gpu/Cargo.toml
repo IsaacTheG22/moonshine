@@ -12,6 +12,7 @@ ab_glyph = "0.2.33"
 blake3.workspace = true
 zlib-rs.workspace = true
 tracing.workspace = true
+larp-core.workspace = true
 larp-tracy.workspace = true
 anyhow.workspace = true
 smallvec = "1.16"

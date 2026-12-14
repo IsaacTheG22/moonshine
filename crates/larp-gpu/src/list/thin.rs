@@ -901,6 +901,10 @@ fn threads() -> usize {
     {
         return n.min(MOST_THREADS);
     }
+    // The host's cores decide (hybrid, chiplets, SMT); `LARP_TOPOLOGY=0` keeps the sizing below.
+    if let Some(plan) = larp_core::topology::plan() {
+        return plan.translators.min(MOST_THREADS);
+    }
     let cpus = std::thread::available_parallelism().map_or(8, |n| n.get());
     // Empirical 6C/12T A/B benchmark (Ryzen 6C/12T city pure-CPU): 6 translators
     // hit 43.00 median FPS (23.30 ms, cpu_med 6.00 ms) vs 40.80 FPS with 10
@@ -908,6 +912,16 @@ fn threads() -> usize {
     // alongside the Xbox title threads. Half logical cores (6 on 12T, 8 on 16T+)
     // keeps both title and translator threads off each other's cores.
     (cpus / 2).clamp(2, 8)
+}
+
+/// Nanoseconds the translator threads spent translating (not waiting), and recordings finished:
+/// read by the benchmark log, with the pool's size, to see how loaded the pool is.
+static BUSY_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RECORDINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// (translator threads, their busy nanoseconds so far, recordings finished so far).
+pub(crate) fn pool_load() -> (usize, u64, u64) {
+    (threads(), BUSY_NS.load(Relaxed), RECORDINGS.load(Relaxed))
 }
 
 fn priority_for(asked: Option<&str>) -> i32 {
@@ -926,12 +940,16 @@ fn start() {
         std::env::var("LARP_THIN_CORES").ok().as_deref().map(str::trim),
         Some("1" | "fast" | "pcores" | "FAST" | "PCORES")
     );
+    let pin_mask = if fast_cores { 0 } else { larp_core::topology::plan().map_or(0, |p| p.translator_mask) };
     for i in 0..n {
         let worker = move || {
             TRANSLATOR.set(true);
             SHARD.set(i.min(MOST_THREADS - 1));
             if fast_cores {
                 crate::host::frame_thread();
+            } else if pin_mask != 0 {
+                // Off the title's cores, so a translator cannot preempt a pinned title thread.
+                larp_core::topology::pin_current_thread(pin_mask);
             }
             if boost_prio {
                 crate::host::disable_thread_power_throttling();
@@ -953,9 +971,12 @@ fn start() {
                         ready = WORK.wait(ready).unwrap_or_else(|e| e.into_inner());
                     }
                 };
+                let began = std::time::Instant::now();
                 while let Some(next) = recording.run_slice(true) {
                     recording = next;
                 }
+                BUSY_NS.fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
+                RECORDINGS.fetch_add(1, Relaxed);
             }
         };
         // A draw can make the pipeline it needs on this thread (make_here).
@@ -969,6 +990,7 @@ fn start() {
         largest_first = largest_first(),
         priority = if boost_prio { "above_normal" } else { "normal" },
         cores = if fast_cores { "fast" } else { "all" },
+        pinned = format_args!("{pin_mask:#x}"),
         "deferred lists: list calls are written down and translated by threads of ours (LARP_DEFER_LISTS=1, or auto: as tried)"
     );
 }
