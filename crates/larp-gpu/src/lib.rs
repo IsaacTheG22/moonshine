@@ -19,6 +19,7 @@ mod submitzones;
 mod submitahead;
 pub mod framewaits;
 mod benchlog;
+mod rtdiag;
 pub mod autosafe;
 mod stalltrace;
 #[cfg(feature = "aftermath")]

@@ -3269,6 +3269,9 @@ fn build_flags(amd: bool, requested: u32, source: Option<(bool, bool, u32, u64)>
     if requested & PERFORM_UPDATE == 0 {
         return requested;
     }
+    if crate::rtdiag::full_instead(top) {
+        return requested & !PERFORM_UPDATE;
+    }
     match source.filter(|s| update_compatible(*s, top, requested, geom_sig)) {
         Some((_, _, original, _)) if amd => original | PERFORM_UPDATE,
         Some(_) => requested & !ALLOW_COMPACTION,
@@ -3699,7 +3702,9 @@ fn record(list: usize, jobs: Vec<Job>, rehydrate: bool) {
         for (copy, at, len) in &copies {
             copy.refresh(l, *at, *len, Ask::sized(Who::RtRange, *len));
         }
+        let since = std::time::Instant::now();
         let passes = record_jobs(ready, l, jobs, rehydrate);
+        crate::rtdiag::recorded(since);
         if passes {
             // Our passes set the compute root signature and pipeline.
             state.host_compute_lost();
@@ -4192,6 +4197,12 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 _ => C_BUILDS,
             };
             C[counter].fetch_add(1, Ordering::Relaxed);
+            crate::rtdiag::count(match counter {
+                C_REHYDRATES => crate::rtdiag::Kind::Rehydrate,
+                C_TOPS => crate::rtdiag::Kind::Top,
+                C_UPDATES => crate::rtdiag::Kind::Update,
+                _ => crate::rtdiag::Kind::Bottom,
+            });
             #[cfg(feature = "diagnostics")]
             if job.top {
                 let described = Arc::new(std::mem::take(&mut job.described));
