@@ -388,13 +388,13 @@ fn gpu_pref_check(value: Option<&str>) -> Check {
         Check::new("gpupref", title, Status::Ok, "Set to High performance.")
     } else {
         Check::new(
-            "preset",
+            "gpupref",
             title,
             Status::Warn,
-            format!("Recommended for {:.0} GB: {wanted}.", facts.vram_gb),
+            "This PC has more than one GPU. Windows may run the game on the integrated one (very slow, or 0xC0000409 crashes).",
         )
-        .fix("Apply recommended", false, false)
-    })
+        .fix("Use High performance GPU", false, false)
+    }
 }
 
 /// Files of the game dump whose absence the title asserts on.

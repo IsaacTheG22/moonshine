@@ -269,3 +269,24 @@ fn locked_active_directory_aborts_restore_and_leaves_both_trees_in_place() {
     drop(lock);
     assert_eq!(snapshot(title), before);
 }
+
+#[cfg(windows)]
+#[test]
+fn a_linked_saves_folder_is_skipped_by_the_update_backup_instead_of_aborting_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let title = data.join(TITLE);
+    let shared = temp.path().join("shared");
+    write(&shared.join(LEGACY), b"shared");
+    fs::create_dir_all(&title).unwrap();
+    // Creating a link may need a privilege this machine does not give; nothing to test then.
+    if std::os::windows::fs::symlink_dir(&shared, title.join("saves")).is_err() {
+        return;
+    }
+    write(
+        &temp.path().join("launcher-config.json"),
+        &serde_json::to_vec(&serde_json::json!({"paths":{"dataDir": data}})).unwrap(),
+    );
+    before_update(temp.path(), "1.0").unwrap();
+    assert_eq!(fs::read(shared.join(LEGACY)).unwrap(), b"shared");
+}
