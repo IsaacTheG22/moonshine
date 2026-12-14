@@ -7,7 +7,7 @@
 //! `pre_prep_ms`, `thin_wait_ms` (the title thread's wait for the recording workers),
 //! `gpu_wait_ms`, `heapfeed_ms`, `frame_wait_ms`, `pso_wait_ms`, `reflex_ms`, `present_ms`,
 //! `dlssfg_ms`, `draws`, `making` (pipelines still being made), `tr_threads`, `tr_busy_ms`,
-//! `tr_lists`, `tr_load` (busy / (frame_ms * threads)), and `pso_names`/`pso_dups`
+//! `tr_lists`, `tr_load` (busy / (frame_ms * threads)), and `ready_contended`, `ready_wait_ms` (the translators' shared queue lock: locks that waited, and the time), `ready_peak` (deepest queue), `inline_lists`/`inline_ms` (lists the submitting thread translated itself), and `pso_names`/`pso_dups`
 //! (cumulative, with `LARP_CPU_DEDUP_STATS=1`: distinct host pipeline descriptions and repeats). Nothing here is a measurement until a
 //! run writes it: see `docs/PERF_TEST_CHECKLIST.md`.
 
@@ -20,6 +20,7 @@ struct Log {
     start: Instant,
     last: Instant,
     tr: (u64, u64),
+    ready: [u64; 5],
     flushed: Instant,
 }
 
@@ -32,10 +33,10 @@ fn open() -> Option<Mutex<Log>> {
     let mut out = std::io::BufWriter::new(file);
     let _ = writeln!(
         out,
-        "t_ms,frame_ms,prep_ms,pre_prep_ms,thin_wait_ms,gpu_wait_ms,heapfeed_ms,frame_wait_ms,pso_wait_ms,reflex_ms,present_ms,dlssfg_ms,draws,making,tr_threads,tr_busy_ms,tr_lists,tr_load,pso_names,pso_dups"
+        "t_ms,frame_ms,prep_ms,pre_prep_ms,thin_wait_ms,gpu_wait_ms,heapfeed_ms,frame_wait_ms,pso_wait_ms,reflex_ms,present_ms,dlssfg_ms,draws,making,tr_threads,tr_busy_ms,tr_lists,tr_load,pso_names,pso_dups,ready_contended,ready_wait_ms,ready_peak,inline_lists,inline_ms"
     );
     let now = Instant::now();
-    Some(Mutex::new(Log { out, start: now, last: now, tr: (0, 0), flushed: now }))
+    Some(Mutex::new(Log { out, start: now, last: now, tr: (0, 0), ready: [0; 5], flushed: now }))
 }
 
 /// A presented frame: `h_us` are this frame's `HITCH_*` microsecond sums, `draws` its draw count.
@@ -52,6 +53,11 @@ pub(super) fn frame(h_us: &[u64; 10], draws: u64) {
     l.tr = (busy_ns, lists);
     let load = if frame_ms > 0.0 && threads > 0 { busy_ms / (frame_ms * threads as f64) } else { 0.0 };
     let (names, dups) = crate::pipeline::host_name_stats();
+    let rs = crate::list::thin::ready_stats();
+    let d = |i: usize| rs[i].saturating_sub(l.ready[i]);
+    let (contended, wait_ns, inline_lists, inline_ns) = (d(0), d(1), d(3), d(4));
+    let peak = rs[2];
+    l.ready = rs;
     let ms = |slot: usize| h_us[slot] as f64 / 1e3;
     use super::{
         HITCH_DLSSFG, HITCH_FRAME_WAIT, HITCH_GPU_WAIT, HITCH_HEAPFEED, HITCH_PREP, HITCH_PRE_PREP, HITCH_PRESENT,
@@ -59,7 +65,7 @@ pub(super) fn frame(h_us: &[u64; 10], draws: u64) {
     };
     let _ = writeln!(
         l.out,
-        "{t_ms:.2},{frame_ms:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{draws},{},{threads},{busy_ms:.3},{done},{load:.3},{names},{dups}",
+        "{t_ms:.2},{frame_ms:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{draws},{},{threads},{busy_ms:.3},{done},{load:.3},{names},{dups},{},{:.3},{},{},{:.3}",
         ms(HITCH_PREP),
         ms(HITCH_PRE_PREP),
         ms(HITCH_THIN_WAIT),
@@ -71,6 +77,11 @@ pub(super) fn frame(h_us: &[u64; 10], draws: u64) {
         ms(HITCH_PRESENT),
         ms(HITCH_DLSSFG),
         crate::pipeline::making(),
+        contended,
+        wait_ns as f64 / 1e6,
+        peak,
+        inline_lists,
+        inline_ns as f64 / 1e6,
     );
     if now.duration_since(l.flushed).as_secs() >= 1 {
         l.flushed = now;

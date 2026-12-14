@@ -218,3 +218,16 @@ and its load. How many it saves is unknown: `LARP_CPU_DEDUP_STATS=1` (counting o
 `pso_names` and `pso_dups` to `.cpu.csv`. If `pso_dups` is a large fraction of the drawn set,
 build the share (a `HashMap<name, Arc<HostPipeline>>` consulted in `Pending::make`, dropped with
 the last user); otherwise leave it. Checklist item C7.
+
+## 10. Correction and new counters
+
+§3 items 1-2 described the thin path from the older tree. The tree now (v0.7.3 merge) submits a
+batch with `required` marking, claims the largest queued recording inline, steals queued ones
+before sleeping, and waits on the target recording's own condvar (5 ms timeout), not 1 ms polling.
+What remains from §3 is the single `READY` mutex plus O(n) position scans (`claim`, the steal
+loop) and per-list wake-ups. The `.cpu.csv` now has `ready_contended`, `ready_wait_ms`,
+`ready_peak`, `inline_lists`, `inline_ms` to say whether the shared lock is a problem at all: if
+`ready_wait_ms` per frame is small against `thin_wait_ms`, sharding the queue (a stealing pool)
+would not help and the time is in translation itself. A stealing pool is deliberately not built
+before that evidence (C0): its scheduling rules (`required` promotion, `handoff`, largest-first,
+`claim`) are coupled to the one queue and a wrong change hangs the submission.

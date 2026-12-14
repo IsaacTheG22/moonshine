@@ -135,6 +135,42 @@ pub(crate) fn frame(now: std::time::Instant) {
     }
 }
 
+/// Contention on [`READY`] for the benchmark log (`host/cpustats.rs`): locks that had to wait,
+/// the nanoseconds they waited, the deepest the queue got, and the lists the submitting thread
+/// translated itself (`inline`) with the nanoseconds that took. Relaxed counters; the waiting
+/// path only is timed.
+static READY_CONTENDED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static READY_WAIT_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static READY_PEAK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static INLINE_LISTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static INLINE_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// (contended locks, ns waited, peak depth since the last call, inline lists, inline ns), cumulative
+/// except the peak, which is reset by the read.
+pub(crate) fn ready_stats() -> [u64; 5] {
+    [
+        READY_CONTENDED.load(Relaxed),
+        READY_WAIT_NS.load(Relaxed),
+        READY_PEAK.swap(0, Relaxed),
+        INLINE_LISTS.load(Relaxed),
+        INLINE_NS.load(Relaxed),
+    ]
+}
+
+fn ready_lock() -> std::sync::MutexGuard<'static, ReadyQueue> {
+    match READY.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            let began = std::time::Instant::now();
+            let guard = held(&READY);
+            READY_CONTENDED.fetch_add(1, Relaxed);
+            READY_WAIT_NS.fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
+            guard
+        }
+    }
+}
+
 fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -336,12 +372,13 @@ impl Front {
             return;
         }
         let wake = {
-            let mut ready = held(&READY);
+            let mut ready = ready_lock();
             if recording.required.load(Acquire) {
                 ready.queue.push_front(recording.clone());
             } else {
                 ready.queue.push_back(recording.clone());
             }
+            READY_PEAK.fetch_max(ready.queue.len() as u64, Relaxed);
             ready.idle != 0
         };
         if wake {
@@ -1017,7 +1054,7 @@ impl Recording {
     /// Takes it out of [`READY`] if no thread has taken it yet: the caller
     /// translates it ([`Self::run`]).
     fn claim(self: &Arc<Self>) -> bool {
-        let mut ready = held(&READY);
+        let mut ready = ready_lock();
         match ready.queue.iter().position(|r| Arc::ptr_eq(r, self)) {
             Some(i) => {
                 ready.queue.remove(i);
@@ -1373,7 +1410,7 @@ fn start() {
             }
             loop {
                 let mut recording = {
-                    let mut ready = held(&READY);
+                    let mut ready = ready_lock();
                     // Try once per idle transition, off READY. Recheck the queue
                     // after relocking, then sleep even if the restore failed.
                     if ready.queue.is_empty()
@@ -1382,7 +1419,7 @@ fn start() {
                     {
                         drop(ready);
                         WORKER_SLOTS[slot].ensure_normal();
-                        ready = held(&READY);
+                        ready = ready_lock();
                     }
                     loop {
                         if let Some(r) = take_ready(&mut ready.queue, SUBMITTING.load(Acquire) != 0, by_size) {
@@ -1586,10 +1623,13 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
             }
         }
         let mut run_inline = |rec: Arc<Recording>| {
-            let start = (threshold != 0).then(std::time::Instant::now);
+            let start = std::time::Instant::now();
             rec.run_guarded();
-            if let Some(start) = start {
-                inline_us += start.elapsed().as_micros() as u64;
+            let took = start.elapsed();
+            INLINE_LISTS.fetch_add(1, Relaxed);
+            INLINE_NS.fetch_add(took.as_nanos() as u64, Relaxed);
+            if threshold != 0 {
+                inline_us += took.as_micros() as u64;
                 inline_lists += 1;
             }
         };
@@ -1610,7 +1650,7 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
             }
             if check_ready {
                 let claimed = {
-                    let mut ready = held(&READY);
+                    let mut ready = ready_lock();
                     let mut found = None;
                     for rec in &pending {
                         if let Some(pos) = ready.queue.iter().position(|r| Arc::ptr_eq(r, rec)) {
