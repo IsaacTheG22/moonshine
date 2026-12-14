@@ -89,7 +89,7 @@ Not re-applied: they did not apply cleanly on v0.7.2 (it rewrote or already cont
 - Port upstream PR #1780: Cache runtime compute pipelines during Balanced and Full shader preparation (@v8816)
 - Port upstream PR #1542: Preserve AMD refit flags and reuse cached lists for texture barriers (@hodenbaer)
 
-Reverted after applying: #1628 (v0.7.2 handles thick 3D slabs; the port conflicted with it), #1797 (AMD only; removed a v0.7.2 use of the non-uniform-index policy), #1532 (left dead code).
+Reverted after applying: #1628 (v0.7.2 handles thick 3D slabs), #1797 (AMD only; removed a v0.7.2 use of the non-uniform-index policy), #1532 (dead code), #1285 and #1208 (duplicated v0.7.2 water and LanePairs table entries; their tests failed), #1562 (its shader tests fail when merged, as before).
 
 ## larpcity/larp cherry-picks
 
