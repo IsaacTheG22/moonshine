@@ -1056,5 +1056,7 @@ export default {
   "{0}/{1} Verified": "{0}/{1} geprüft",
   "{0}/{1} runtimes verified": "{0}/{1} Runtimes geprüft",
   "−1 Level": "−1 Stufe",
-  "−2 Levels": "−2 Stufen"
+  "−2 Levels": "−2 Stufen",
+  "Prepare report": "Bericht erstellen",
+  "Report ready: {0}": "Bericht bereit: {0}"
 } satisfies Record<string, string>

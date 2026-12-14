@@ -1272,5 +1272,7 @@ export default {
   "{0}/{1} Verified": "{0}/{1} 검증됨",
   "{0}/{1} runtimes verified": "런타임 {0}/{1} 검증됨",
   "−1 Level": "−1단계",
-  "−2 Levels": "−2단계"
+  "−2 Levels": "−2단계",
+  "Prepare report": "보고서 준비",
+  "Report ready: {0}": "보고서 준비됨: {0}"
 } satisfies Record<string, string>

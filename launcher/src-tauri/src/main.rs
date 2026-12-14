@@ -7,6 +7,7 @@ mod hardware;
 mod mods;
 mod pcsetup;
 mod process;
+mod report;
 mod runtimes;
 mod save_import;
 mod settings;
@@ -16,6 +17,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -426,6 +428,33 @@ fn open_logs(state: State<'_, Launcher>) -> Reply<()> {
     reply(fs::create_dir_all(&logs).context("Creating the logs folder").and_then(|_| open_directory(&logs)))
 }
 
+/// Zips the logs for a bug report into the logs folder and opens it.
+#[tauri::command]
+fn prepare_report(state: State<'_, Launcher>) -> Reply<String> {
+    reply((|| {
+        let logs = state.base.join("logs");
+        fs::create_dir_all(&logs).context("Creating the logs folder")?;
+        let config = Config::load(&state.base).ok();
+        let user = std::env::var("USERNAME").unwrap_or_default();
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let out = logs.join(format!("moonshine-report-{stamp}.zip"));
+        let note = format!(
+            "Moonshine launcher {}\nbuild {}\nOS {}\nrun the game folder check from PC Setup for the rest\n",
+            updater::CURRENT_VERSION,
+            BUILD_ID,
+            std::env::consts::OS,
+        );
+        let mut extra: Vec<(&str, PathBuf)> = Vec::new();
+        if let Some(config) = &config {
+            let crash = config.paths.data_dir.join("7952987A").join("crashes.log");
+            extra.push(("crashes.log", crash));
+        }
+        let count = report::write_report(&out, &logs, &extra, &note, &user)?;
+        open_directory(&logs)?;
+        Ok(format!("{} ({count} files)", out.display()))
+    })())
+}
+
 #[tauri::command]
 fn open_cache(path: PathBuf) -> Reply<()> {
     reply((|| {
@@ -550,6 +579,7 @@ fn main() {
             previous_releases,
             install_update,
             open_logs,
+            prepare_report,
             open_cache,
             list_mods,
             check_mods_dir,
