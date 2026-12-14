@@ -5,6 +5,10 @@
 //! every [`WINDOW`] minutes), with both figures, so a log of a long session
 //! shows when memory started to creep and which of the two did.
 //!
+//! Every [`HEALTH_MINUTES`] minutes one `info` line `health:` also gives the
+//! two figures, so a log shows the memory trend of a session even when nothing
+//! crept (the launcher's report bundle collects these lines).
+//!
 //! `LARP_GROWTH_WATCH=0` turns it off. It reads two counters a minute and
 //! changes nothing.
 
@@ -14,6 +18,8 @@ use std::time::{Duration, Instant};
 
 /// Minutes of samples compared.
 const WINDOW: usize = 10;
+/// Minutes between the `health:` lines.
+const HEALTH_MINUTES: u64 = 5;
 /// The climb over the window that is said, in MB.
 const GROW_MB: u64 = 1024;
 
@@ -33,6 +39,7 @@ struct State {
     ram: VecDeque<u64>,
     vram: VecDeque<u64>,
     said: Option<Instant>,
+    samples: u64,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -53,6 +60,7 @@ pub(crate) fn tick() {
         ram: VecDeque::new(),
         vram: VecDeque::new(),
         said: None,
+        samples: 0,
     });
     if s.at.elapsed() < Duration::from_secs(60) {
         return;
@@ -65,6 +73,10 @@ pub(crate) fn tick() {
         if series.len() > WINDOW {
             series.pop_front();
         }
+    }
+    s.samples += 1;
+    if s.samples % HEALTH_MINUTES == 0 {
+        tracing::info!("health: private RAM {ram} MB, card use {vram} MB");
     }
     let quiet = s.said.is_some_and(|t| t.elapsed() < Duration::from_secs(60 * WINDOW as u64));
     if !quiet && (creeping(&s.ram, GROW_MB) || creeping(&s.vram, GROW_MB)) {
