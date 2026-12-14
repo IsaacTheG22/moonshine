@@ -180,6 +180,24 @@ streamed geometry whole on 14 GiB and up. Each changes allocation or
 submission behaviour that cannot be checked from tests; the growth watch,
 the `rt_*` bench columns and `LARP_MEM_LOG` give the baseline to judge them by.
 
+## v0.7.3 regression reports (#2380 #2381 #2405 #2406 #2421 #2371)
+
+Static review of `git diff v0.7.2 v0.7.3 -- crates/larp-gpu/src` (one release
+commit, 8ae22b0, so no bisect by commit): the largest runtime changes are
+`list/thin.rs` (+961), `detile_gpu.rs` (+540), `draw.rs`, `barriers.rs`,
+`mips/maintenance.rs`, `heaps.rs` (deferred 128 MiB heap release on a
+background reaper, background upload refill), `mips.rs` (small compaction
+slices while VRAM is healthy: 8 MiB / 12 textures). Nothing in these reads as a
+slowdown by inspection; the evidence has to come from a run:
+
+1. Build or take v0.7.2 and v0.7.3 (tags exist) with the same bench patch
+   (`LARP_BENCH_LOG`), run the fixed route on both, same settings.
+2. If v0.7.3 is slower, bisect by file: take v0.7.3 and revert one of
+   `list/thin.rs`, `detile_gpu.rs`, `heaps.rs`, `mips/maintenance.rs`, `draw.rs`
+   to its v0.7.2 content (`git checkout v0.7.2 -- <file>`), rebuild, re-run.
+   `tr_busy_ms` and `tr_threads` in the CSV show translator load.
+3. Our tree: also try `LARP_PROMOTE_BINDINGS` off (default) vs on for visuals.
+
 ## Known unfixed
 
 - #1601 #1553 #1487 #1757 (black blocks): #1614 and #1225 target causes in the
