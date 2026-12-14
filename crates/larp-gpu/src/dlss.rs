@@ -1630,6 +1630,90 @@ fn set_eval_common(
     map.set_f32(c"FrameTimeDeltaInMsec", sanitize_frame_ms(frame_ms));
 }
 
+/// `LARP_UPSCALER_VALIDATE=1` (off unless set): each upscaler dispatch's
+/// inputs are checked ([`problems`]) and a changed set of problems is
+/// logged, with the frame, so a log shows the frame a bad input began at
+/// (a picture that goes black, grainy or smeared after a change of scene).
+fn validate_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| matches!(std::env::var("LARP_UPSCALER_VALIDATE").as_deref().map(str::trim), Ok("1" | "on")))
+}
+
+/// What is wrong with a dispatch's inputs: `present` is colour, depth,
+/// motion vectors, output; `max_render` the context's largest render size.
+#[allow(clippy::too_many_arguments)]
+fn problems(
+    present: [bool; 4],
+    render: [u32; 2],
+    upscale: [u32; 2],
+    max_render: [u32; 2],
+    jitter: [f32; 2],
+    scale: [f32; 2],
+    [pre_exposure, frame_ms]: [f32; 2],
+    reset: bool,
+) -> Vec<&'static str> {
+    let mut p = Vec::new();
+    for (ok, what) in present.into_iter().zip(["no colour input", "no depth input", "no motion vector input", "no output"]) {
+        if !ok {
+            p.push(what);
+        }
+    }
+    if render[0] == 0 || render[1] == 0 || upscale[0] == 0 || upscale[1] == 0 {
+        p.push("a size of 0");
+    } else if render[0] > upscale[0] || render[1] > upscale[1] {
+        p.push("render size above the output size");
+    }
+    if max_render[0] != 0 && (render[0] > max_render[0] || render[1] > max_render[1]) {
+        p.push("render size above the context's maximum");
+    }
+    if jitter.iter().any(|j| !j.is_finite() || j.abs() > 16.0) {
+        p.push("jitter not finite or huge");
+    }
+    if scale.iter().any(|s| !s.is_finite()) {
+        p.push("motion vector scale not finite");
+    }
+    if !(pre_exposure.is_finite() && pre_exposure > 0.0) {
+        p.push("pre-exposure not finite or not above 0");
+    }
+    if !(frame_ms.is_finite() && frame_ms > 0.0) {
+        p.push("frame time not finite or not above 0");
+    }
+    if reset {
+        p.push("history reset asked");
+    }
+    p
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate(
+    present: [bool; 4],
+    render: [u32; 2],
+    upscale: [u32; 2],
+    max_render: [u32; 2],
+    jitter: [f32; 2],
+    scale: [f32; 2],
+    exposure_and_time: [f32; 2],
+    reset: bool,
+) {
+    static LAST: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    let now = problems(present, render, upscale, max_render, jitter, scale, exposure_and_time, reset);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if *last == now {
+        return;
+    }
+    last.clone_from(&now);
+    if SAID.fetch_add(1, Relaxed) >= 100 {
+        return;
+    }
+    let frame = crate::frame::current();
+    if now.is_empty() {
+        tracing::info!(frame, "upscaler validate: the dispatch's inputs are sound again");
+    } else {
+        tracing::warn!(frame, "upscaler validate: {} (render {}x{}, output {}x{})", now.join("; "), render[0], render[1], upscale[0], upscale[1]);
+    }
+}
+
 /// Counts of inputs [`sanitize_jitter`] and [`sanitize_frame_ms`] replaced.
 static REPLACED: AtomicU64 = AtomicU64::new(0);
 
@@ -1812,6 +1896,18 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         if !SAID.swap(true, Relaxed) {
             tracing::warn!(flags = format_args!("{dispatch_flags:#x}"), "DLSS: a dispatch has FidelityFX flags DLSS has no input for (said once)");
         }
+    }
+    if validate_on() {
+        validate(
+            [color, depth, vectors, out].map(|r| !r.is_null()),
+            render,
+            upscale,
+            ctx.max_render,
+            jitter,
+            scale,
+            [pre_exposure, frame_ms],
+            reset,
+        );
     }
     SIZES.store(pack_sizes([render[0], render[1], upscale[0], upscale[1]]), Relaxed);
     if upscale[0] > 0 && render[0] > 0 {
@@ -2165,6 +2261,26 @@ pub(crate) fn report(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn problems_names_what_is_wrong() {
+        let ok = [true; 4];
+        let fine = |r, u, m, j, s, e, rs| problems(ok, r, u, m, j, s, e, rs);
+        assert!(fine([1280, 720], [1920, 1080], [1920, 1080], [0.1, -0.2], [1.0, 1.0], [1.0, 16.6], false).is_empty());
+        assert_eq!(
+            problems([true, false, true, true], [1280, 720], [1920, 1080], [0, 0], [0.0; 2], [1.0; 2], [1.0, 16.0], false),
+            ["no depth input"]
+        );
+        assert_eq!(fine([0, 720], [1920, 1080], [0, 0], [0.0; 2], [1.0; 2], [1.0, 16.0], false), ["a size of 0"]);
+        assert_eq!(
+            fine([2560, 1440], [1920, 1080], [3840, 2160], [0.0; 2], [1.0; 2], [1.0, 16.0], false),
+            ["render size above the output size"]
+        );
+        assert_eq!(
+            fine([1280, 720], [1920, 1080], [1000, 600], [f32::NAN, 0.0], [f32::INFINITY, 1.0], [0.0, 0.0], true).len(),
+            6
+        );
+    }
 
     #[test]
     fn jitter_and_frame_time_are_made_usable() {
