@@ -7,6 +7,9 @@ skuza-oss/vodka stays the base. larpcity/larp is read for ideas only; each cherr
 |---|---|---|
 | 2026-12-13 | `1891845` (v0.7.0 line) | Initial fork. |
 | 2026-12-14 | `389813d` (v0.7.2 + CI hardening) | Merged. v0.7.1 and v0.7.2 are included. Upstream has no v0.8 release: PR #1565 "V0.8.0" (Samy109) is an open community rollup on v0.7.0 whose fixes are among the ports below. |
+| 2026-12-14 | `8ae22b0` (v0.7.3) | Merged (one upstream commit). Gains: sun-tile guard for 2 NVIDIA shaders, GPU detile scratch pool, fast-bcpack, DStorage overflow workers, demand-driven translator priority (`PriorityMode::Demand`), scoped barriers, unified Tauri Linux launcher, `shader-replace/` integrity checks. Conflicts: README/CHANGELOG/locales/tauri.conf/linux README kept ours (branding); `thin.rs` takes upstream plus our `pool_load` counters and topology sizing; `shader_replace.rs`/launcher `main.rs`/`updater.rs` take upstream with Moonshine strings. |
+
+**v0.7.3 and promoted bindings:** v0.7.3 does NOT fix the black-block cause in general; it only routes two NVIDIA sun-tile shaders (`2f03a2df10503cef`, `9991e29feaa26e3e`) through unpromoted bindings. Moonshine therefore keeps `LARP_PROMOTE_BINDINGS` default OFF (`=1` opts in; pinned by `promoted_bindings_are_opt_in`). Cached translations from v0.7.2 rebuild once because of this. `tests/v072_cache_compat.rs` (byte pins of upstream v0.7.2 sources) is `#[ignore]`d except `disk_formats`, since Moonshine diverges on purpose.
 
 ## How v0.7.2 was merged
 

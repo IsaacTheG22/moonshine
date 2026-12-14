@@ -515,6 +515,21 @@ fn webview_guidance_only_appears_when_runtime_detection_fails() {
 }
 
 fn main() {
+    #[cfg(all(target_os = "linux", not(test)))]
+    if platform::lease::monitor_requested() {
+        platform::lease::monitor().expect("Monitoring the runner lease");
+        return;
+    }
+    #[cfg(all(target_os = "linux", not(test)))]
+    if let Err(error) = platform::check_desktop() {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+    // Keep the release identity in stripped ELF binaries under linker GC.
+    #[cfg(target_os = "linux")]
+    std::hint::black_box(concat!(
+        "VODKA-SOURCE:", env!("VODKA_SOURCE_COMMIT"), ":", env!("CARGO_PKG_VERSION"), ";"
+    ));
     std::hint::black_box(BUILD_ID);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
