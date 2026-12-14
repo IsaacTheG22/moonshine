@@ -146,6 +146,31 @@ refit-versus-rebuild cadence. The builds are recorded where the title builds
 them (its own cadence), and a queue change needs a measured baseline from the
 benchmark above first. The `rt_*` columns give that baseline.
 
+## Queued while the monitors were off (off by default; test when you can)
+
+- `LARP_MEM_MARGIN_MB=512` (try 256, 512, 1024): more headroom below the
+  card's budget so streaming pressure starts earlier. Test for the "frame time
+  jumps 50x once VRAM passes the budget" reports (#3789 #3285 #2821): a
+  30 minute drive with the F9 overlay's VRAM row; with it on, VRAM should stay
+  under the budget and frame time should not step up. Cost: textures thin
+  sooner on a card that is full. Not for a 16 GB card unless you see the
+  cliff.
+- Menu frame rate hook: `larp_gpu::frame::set_menu_fps(Some(60))` and
+  `set_menu_open(bool)` exist for the settings layer; nothing calls them yet,
+  so nothing changes. When wired: scene at 30 or 40, open the menu, the menu
+  should run at 60 and the scene return to its cap on close.
+- #3749 (HDR on a second display) is already handled by `pick_output`
+  (an HDR output is chosen before the first one); test with HDR on the
+  non-primary monitor.
+
+Needs in-game evidence before more code (not attempted): moving TLAS builds
+to async compute, refit-versus-rebuild cadence, 16 MiB texture heaps with
+hurry evacuation, GPU_UPLOAD in-place fed heap, capping texture copies per
+frame, residency priorities per pool, staging arenas in ReBAR, committing
+streamed geometry whole on 14 GiB and up. Each changes allocation or
+submission behaviour that cannot be checked from tests; the growth watch,
+the `rt_*` bench columns and `LARP_MEM_LOG` give the baseline to judge them by.
+
 ## Known unfixed
 
 - #1601 #1553 #1487 #1757 (black blocks): #1614 and #1225 target causes in the

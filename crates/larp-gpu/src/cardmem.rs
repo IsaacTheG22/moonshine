@@ -133,7 +133,7 @@ impl Figures {
     /// of it, at least [`MARGIN_LEAST`].
     /// (LarpCity PR #5691.)
     pub(crate) fn target(&self) -> u64 {
-        self.budget.saturating_sub((self.budget / 32).max(MARGIN_LEAST))
+        target_with(self.budget, extra_margin())
     }
 
     /// The free space the streamed textures' heaps are held at while the
@@ -143,6 +143,29 @@ impl Figures {
     pub(crate) fn reserve(&self) -> u64 {
         (self.budget / 16).clamp(RESERVE_LEAST, RESERVE_MOST)
     }
+}
+
+/// The target for `budget` with `extra` bytes of margin on top of the
+/// default one.
+fn target_with(budget: u64, extra: u64) -> u64 {
+    budget.saturating_sub((budget / 32).max(MARGIN_LEAST)).saturating_sub(extra).max(budget / 2)
+}
+
+/// `LARP_MEM_MARGIN_MB=<n>` (off unless set): `n` MB more margin below the
+/// budget, so streaming pressure and heap trimming start that much earlier.
+/// Once the card's use passes its budget by even a little, Windows evicts
+/// resident heaps and frame times can jump and stay there (upstream
+/// reports #3789, #3285, #2821); a margin keeps the use clear of that edge at
+/// the cost of thinning streamed textures sooner on a card that is full.
+fn extra_margin() -> u64 {
+    static EXTRA: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *EXTRA.get_or_init(|| {
+        let mb = std::env::var("LARP_MEM_MARGIN_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+        if mb != 0 {
+            tracing::info!(mb, "card memory: LARP_MEM_MARGIN_MB, streaming pressure starts {mb} MB earlier");
+        }
+        mb << 20
+    })
 }
 
 /// The least margin between the budget and the target. (A sixteenth of the
@@ -805,6 +828,14 @@ mod tests {
         // (LarpCity PR #5691: the margin is a thirty-second now.)
         let f = Figures { budget: EIGHT_GB_BUDGET, system: EIGHT_GB_BUDGET, used: 0 };
         assert_eq!(f.target(), EIGHT_GB_BUDGET - EIGHT_GB_BUDGET / 32);
+    }
+
+    #[test]
+    fn extra_margin_lowers_the_target_but_never_below_half_the_budget() {
+        let budget = 14 * GIB;
+        let base = target_with(budget, 0);
+        assert_eq!(target_with(budget, 1 << 30), base - (1 << 30));
+        assert_eq!(target_with(budget, 100 * GIB), budget / 2);
     }
 
     // LarpCity PR #5691: the streaming pressure.
