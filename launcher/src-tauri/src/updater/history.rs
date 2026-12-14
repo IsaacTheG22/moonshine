@@ -168,11 +168,15 @@ pub fn previous_releases() -> Result<Vec<UpdateInfo>> {
 fn build_stamp(exe: &[u8]) -> Result<&[u8]> {
     ensure!(exe.starts_with(b"MZ"), "Not a Moonshine executable");
     let mut stamp = None;
-    for (offset, _) in exe.iter().enumerate().filter(|(_, b)| **b == b'V') {
-        let Some(id) = exe[offset..]
-            .strip_prefix(b"Moonshine-BUILD-ID:")
-            .and_then(|tail| tail.get(..28))
-        else {
+    // The runtime embeds `MOONSHINE-BUILD-ID:` and the launcher `Moonshine-BUILD-ID:`:
+    // read either, whatever the case.
+    const PREFIX: &[u8] = b"Moonshine-BUILD-ID:";
+    for (offset, _) in exe.iter().enumerate().filter(|(_, b)| b.eq_ignore_ascii_case(&b'M')) {
+        let rest = &exe[offset..];
+        if rest.len() < PREFIX.len() || !rest[..PREFIX.len()].eq_ignore_ascii_case(PREFIX) {
+            continue;
+        }
+        let Some(id) = rest[PREFIX.len()..].get(..28) else {
             continue;
         };
         if id[..12].iter().all(u8::is_ascii_hexdigit)
@@ -292,10 +296,8 @@ mod tests {
         assert!(info(mirror, fixture(mirror, tag), Some(tag)).is_ok());
         assert!(info(mirror, fixture(mirror, tag), Some("v0.5.1")).is_err());
         let mut bad = fixture(mirror, tag);
-        bad.assets[1].browser_download_url = fixture(Source::GitHub, tag)
-            .assets
-            .remove(1)
-            .browser_download_url;
+        // Moonshine's mirror page is the GitHub page, so a foreign host stands in.
+        bad.assets[1].browser_download_url = format!("https://example.invalid/download/{tag}/x");
         assert!(info(mirror, bad, Some(tag)).is_err());
         let mut dup = fixture(mirror, tag);
         dup.assets.push(fixture(mirror, tag).assets.remove(0));
@@ -317,6 +319,8 @@ mod tests {
         exe[20] = b'f';
         assert!(verify_pair("v0.5.0", core, &exe).is_err());
         assert!(build_stamp(b"MZ...Moonshine-BUILD-ID:dev;").is_err());
+        let runtime = build_stamp(b"MZ...MOONSHINE-BUILD-ID:123456789abc-20261212000000;").unwrap();
+        assert_eq!(runtime, b"123456789abc-20261212000000;");
     }
 
     #[test]

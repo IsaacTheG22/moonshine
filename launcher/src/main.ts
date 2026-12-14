@@ -2780,6 +2780,7 @@ function renderConsole(): string {
           <button type="button" class="btn sm" id="copy-logs-btn" data-action="copy-logs">${icons.copy}<span>${tx('Copy')}</span></button>
           <button type="button" class="btn sm" data-action="clear-logs">${tx('Clear')}</button>
           <button type="button" class="btn sm" data-action="open-logs">${icons.folder}<span>${tx('Open Logs Folder')}</span></button>
+          <button type="button" class="btn sm" data-action="prepare-report">${icons.copy}<span>${tx('Prepare report')}</span></button>
         </div>
       </div>
       <div class="console-surface">
@@ -3996,6 +3997,11 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'open-logs':
       await invoke<void>('open_logs')
       break
+    case 'prepare-report': {
+      const made = await invoke<string>('prepare_report')
+      setNotice(t('Report ready: {0}', made))
+      break
+    }
     case 'open-link':
       await invoke<void>('open_link', { name: triggerBtn?.dataset.link ?? '' })
       break

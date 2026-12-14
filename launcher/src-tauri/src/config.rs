@@ -120,7 +120,7 @@ impl Default for LaunchOptions {
         Self {
             console: "series-s".into(),
             resolution: DEFAULT.into(),
-            skip_intro: true,
+            skip_intro: false,
             stream_budget: None,
             card_budget: None,
             kept_mips_mb: None,

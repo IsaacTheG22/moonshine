@@ -102,6 +102,20 @@ $result = [ordered]@{
     ram_mb_max    = ($ram | Measure-Object -Maximum).Maximum
 }
 
+if ($kept[0].PSObject.Properties.Name -contains 'rt_tlas') {
+    $withRt = @($kept | Where-Object { [int]$_.rt_tlas -gt 0 -or [int]$_.rt_blas -gt 0 -or [int]$_.rt_upd -gt 0 })
+    $result['rt_frames_with_builds_pct'] = [math]::Round(100.0 * $withRt.Count / $kept.Count, 1)
+    $result['rt_tlas_per_frame'] = [math]::Round((($kept | ForEach-Object { [double]$_.rt_tlas } | Measure-Object -Sum).Sum) / $kept.Count, 3)
+    $result['rt_record_ms_per_frame'] = [math]::Round((($kept | ForEach-Object { [double]$_.rt_us } | Measure-Object -Sum).Sum) / 1000.0 / $kept.Count, 3)
+    if ($withRt.Count -gt 0 -and $withRt.Count -lt $kept.Count) {
+        $a = ($withRt | ForEach-Object { [double]$_.frame_ms } | Measure-Object -Average).Average
+        $none = @($kept | Where-Object { $withRt -notcontains $_ })
+        $b = ($none | ForEach-Object { [double]$_.frame_ms } | Measure-Object -Average).Average
+        $result['frame_ms_with_rt_builds'] = [math]::Round($a, 2)
+        $result['frame_ms_without_rt_builds'] = [math]::Round($b, 2)
+    }
+}
+
 if ($Log -and (Test-Path $Log)) {
     $hitches = @(Select-String -Path $Log -Pattern 'hitch: frame interval exceeded threshold' -SimpleMatch).Count
     $result['log_hitch_lines'] = $hitches
