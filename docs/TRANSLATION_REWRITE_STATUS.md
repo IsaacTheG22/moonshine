@@ -17,6 +17,8 @@ Updated as work lands. Plan: `TRANSLATION_REWRITE_PLAN.md`. "Unmeasured" means b
 - **v0.7.3 merged** (15e06c5). **Promoted bindings default OFF**; each kind can be enabled alone (`LARP_PROMOTE_CBVS|SRVS|TABLE_SRVS|TABLE_UAVS|SAMPLERS=1`) to bisect vodka #2171; tests pin it. Bisect steps in the checklist.
 - Scope (coordinator): cpu-perf owns thread pools/thin.rs, rt-perf owns RT. I own the translator, validation harness, by_hash, Series-X parity, upstream merges, shader/PSO dedup.
 
+- **M1.6 inventory** `docs/BY_HASH_INVENTORY.md`: 283 hash-keyed entries over 15 tables, each with the class of general fix. `CODE` (82 patches), `WHOLE` (40), `PROFILES` (53), `CHOSEN_SAMPLERS` (40) and `IDLE_LDS_READS` (32) are the bulk; the wave32/64 hazards are `HALF_WAVE_LDS`, `BATCHED_LANE_READS`, `OWN_BARRIERS`.
+
 ## Next (resume here)
 1. Shader validation harness: module interpreter for differential tests (M1.3), then wave-pair differential (M1.4).
 2. by_hash inventory to general fixes (M1.6), each behind a switch.
