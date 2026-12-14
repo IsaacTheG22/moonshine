@@ -14,6 +14,15 @@ Updated as work lands. Plan: `TRANSLATION_REWRITE_PLAN.md`. "Unmeasured" means b
 - **RT policies** `larp-core::rtpolicy` (refit vs rebuild, build scheduling under a budget with a starvation bound, BLAS sharing key): pure, 6 tests, **not wired** to `rt.rs` yet (plan 7.1 RT1/RT2/RT4).
 - Full workspace: `cargo check --workspace --tests` warning-free, `cargo test --workspace` 1984 passed, 0 failed (on the merge branch at push time).
 
+- **v0.7.3 merged** (15e06c5). **Promoted bindings default OFF**; each kind can be enabled alone (`LARP_PROMOTE_CBVS|SRVS|TABLE_SRVS|TABLE_UAVS|SAMPLERS=1`) to bisect vodka #2171; tests pin it. Bisect steps in the checklist.
+- Scope (coordinator): cpu-perf owns thread pools/thin.rs, rt-perf owns RT. I own the translator, validation harness, by_hash, Series-X parity, upstream merges, shader/PSO dedup.
+
+## Next (resume here)
+1. Shader validation harness: module interpreter for differential tests (M1.3), then wave-pair differential (M1.4).
+2. by_hash inventory to general fixes (M1.6), each behind a switch.
+3. Series-X parity checklist (plan section 4).
+4. origin/main `larp-hle` build break (fov.rs `menu_slider_column`) is the coordinator's.
+
 ## In progress
 
 - Differential comparison of the interpreter against the emitted module (M1.3) needs a module interpreter: not started.

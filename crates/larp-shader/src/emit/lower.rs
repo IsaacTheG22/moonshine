@@ -346,7 +346,38 @@ pub fn promote_bindings_enabled() -> bool {
         return false;
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    // Off unless the master switch is on or a single kind was asked for by name
+    // (`LARP_PROMOTE_CBVS=1` etc.): that is how the black-block cause is bisected.
+    *ON.get_or_init(|| {
+        promote_master()
+            || PROMOTE_KINDS.iter().any(|k| std::env::var(k).ok().is_some_and(|v| kind_switch(Some(&v), false)))
+    })
+}
+
+/// The per-kind switches of promoted bindings.
+const PROMOTE_KINDS: [&str; 5] = [
+    "LARP_PROMOTE_CBVS",
+    "LARP_PROMOTE_SRVS",
+    "LARP_PROMOTE_TABLE_SRVS",
+    "LARP_PROMOTE_TABLE_UAVS",
+    "LARP_PROMOTE_SAMPLERS",
+];
+
+/// `LARP_PROMOTE_BINDINGS` asked for explicitly.
+pub(crate) fn promote_master() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| promote_switch_value(std::env::var("LARP_PROMOTE_BINDINGS").ok().as_deref()))
+}
+
+/// One kind's switch: its own value when set (`0`/`off`/`false` off, anything
+/// else, including a mode name or hash list, on), else the master's.
+pub(crate) fn kind_switch(value: Option<&str>, master: bool) -> bool {
+    value.map_or(master, |v| env_switch_value(Some(v)))
+}
+
+/// A kind's switch read from the environment.
+pub(crate) fn promote_kind(name: &str) -> bool {
+    kind_switch(std::env::var(name).ok().as_deref(), promote_master())
 }
 
 /// [`promote_bindings_enabled`] for a variable's value (`None`: not set): off
@@ -361,6 +392,16 @@ pub(crate) fn promote_switch_value(value: Option<&str>) -> bool {
 #[cfg(test)]
 mod promote_default_tests {
     use super::promote_switch_value;
+    #[test]
+    fn one_kind_can_be_asked_for_alone() {
+        use super::kind_switch;
+        assert!(!kind_switch(None, false));
+        assert!(kind_switch(None, true));
+        assert!(kind_switch(Some("1"), false));
+        assert!(kind_switch(Some("raw"), false));
+        assert!(!kind_switch(Some("0"), true));
+    }
+
     #[test]
     fn promoted_bindings_are_opt_in() {
         assert!(!promote_switch_value(None));
@@ -12013,7 +12054,7 @@ impl<'a> Lower<'a> {
         static MODE: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
         let mode = MODE.get_or_init(|| {
             let Ok(raw) = std::env::var("LARP_PROMOTE_TABLE_SRVS") else {
-                return Mode::All;
+                return if promote_master() { Mode::All } else { Mode::Off };
             };
             let s = raw.trim();
             if s.is_empty() || s == "1" || s.eq_ignore_ascii_case("all") {
@@ -12318,7 +12359,7 @@ impl<'a> Lower<'a> {
         static MODE: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
         let mode = MODE.get_or_init(|| {
             let Ok(raw) = std::env::var("LARP_PROMOTE_SRVS") else {
-                return Mode::All;
+                return if promote_master() { Mode::All } else { Mode::Off };
             };
             let s = raw.trim();
             if s.is_empty() || s == "1" || s.eq_ignore_ascii_case("all") {
@@ -12498,7 +12539,7 @@ impl<'a> Lower<'a> {
                     let s = raw.trim();
                     !(s == "0" || s.eq_ignore_ascii_case("off") || s.eq_ignore_ascii_case("false"))
                 }
-                Err(_) => true,
+                Err(_) => promote_master(),
             }
         })
     }
@@ -12570,7 +12611,7 @@ impl<'a> Lower<'a> {
         static MODE: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
         let mode = MODE.get_or_init(|| {
             let Ok(raw) = std::env::var("LARP_PROMOTE_CBVS") else {
-                return Mode::All;
+                return if promote_master() { Mode::All } else { Mode::Off };
             };
             let s = raw.trim();
             if s.is_empty() || s == "1" || s.eq_ignore_ascii_case("all") {

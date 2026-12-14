@@ -203,3 +203,4 @@ Queued (needs your in-game evidence before code; see the plan section 1.5):
 - A/B: run the same scene with the default (promotion off) and with `LARP_PROMOTE_BINDINGS=1`.
 - Check: are the black rectangular blocks gone by default? Any fps or `thin_wait_ms` change (unmeasured so far)?
 - Related: possibly the same family as the RT-shadow 16x16 tile blocks (#1601). If blocks vanish only with promotion off, the cause is in the promotion pass.
+- Bisect (promotion is off by default): enable one kind at a time, `LARP_PROMOTE_CBVS=1`, `LARP_PROMOTE_SRVS=1`, `LARP_PROMOTE_TABLE_SRVS=1`, `LARP_PROMOTE_TABLE_UAVS=1`, `LARP_PROMOTE_SAMPLERS=1`, `LARP_PACKED_SHIFTS=1` (with a kind or the master on). Clear the shader cache between runs. The first kind that brings the black blocks back is the culprit.
