@@ -148,6 +148,10 @@ pub(super) fn translated_on(body: &[u32], wave32: bool) -> Result<HostShader, Sh
 }
 
 /// The DXIL operations (`dx.op.*`) a translation calls.
+pub(super) fn ops_of(dxil: &[u8]) -> Vec<String> {
+    ops(dxil)
+}
+
 fn ops(dxil: &[u8]) -> Vec<String> {
     let mut names: Vec<String> = lower::int_image_load_tests::dxil_names(dxil)
         .into_iter()

@@ -131,3 +131,46 @@ fn random_programs_translate_stably_and_validate() {
     }
     assert!(ok > refused * 3, "too few programs translate: {ok} ok, {refused} refused");
 }
+
+/// Golden emission of wave-wide reads: which `dx.op` calls a translation holds, on hosts of
+/// 32- and 64-lane waves.
+mod golden {
+    use super::super::partial_wave_tests::{ops_of, translated_on};
+    use super::*;
+
+    fn ops(body: &[u32], wave32: bool) -> Vec<String> {
+        ops_of(&translated_on(body, wave32).expect("translates").dxil)
+    }
+
+    fn has(ops: &[String], name: &str) -> bool {
+        ops.iter().any(|o| o == name)
+    }
+
+    /// v2 = v0 + v0 (per lane), then `v_readfirstlane_b32 s12, v2; v_mov_b32 v1, s12`.
+    fn read_first() -> Vec<u32> {
+        vec![vop2(0x25, 2, V, 0), 0x7E00_0000 | 12 << 17 | 0x02 << 9 | V + 2, vop1(0x01, 1, 12)]
+    }
+
+    #[test]
+    fn a_first_lane_read_with_every_lane_on_is_one_wave_read() {
+        for wave32 in [false, true] {
+            let o = ops(&read_first(), wave32);
+            assert!(has(&o, "dx.op.waveReadLaneFirst.i32"), "wave32={wave32}: {o:?}");
+            assert!(!has(&o, "dx.op.waveActiveBallot"), "wave32={wave32}: needless ballot: {o:?}");
+        }
+    }
+
+    #[test]
+    fn a_first_lane_read_where_lanes_are_off_finds_the_first_lane_here() {
+        // behind `v_cmp_gt_u32 vcc` / `s_and_saveexec_b64`: the console's first lane in EXEC, which
+        // a bare readfirstlane of a 32-lane warp does not give for the lanes of the other half
+        let mut masked = vec![vopc(0xC4, 130, 0), 0b1011_1110_1 << 23 | 20 << 16 | 0x24 << 8 | 106];
+        masked.extend(read_first());
+        masked.push(sop2(0x11, 126, 126, 20));
+        for wave32 in [false, true] {
+            let o = ops(&masked, wave32);
+            assert!(has(&o, "dx.op.waveActiveBallot"), "wave32={wave32}: {o:?}");
+            assert!(has(&o, "dx.op.waveGetLaneIndex"), "wave32={wave32}: {o:?}");
+        }
+    }
+}

@@ -31,6 +31,8 @@ Updated as work lands. Plan: `TRANSLATION_REWRITE_PLAN.md`. "Unmeasured" means b
 
 - **Scalar SSA evaluator** (`tests/refexec.rs`, `ssa::evaluate`): walks the IR, runs each instruction through the reference `Wave::step` with the values the IR says it reads, follows phis and branches; 1500 random scalar programs x wave32/64 agree with a straight run of the machine words on s0..s7 and SCC. Covers `ir::build` SSA construction only (not the emitted DXIL).
 
+- **Golden emission** (`validity_tests::golden`): first-lane read with all lanes on = one `waveReadLaneFirst`, no ballot; behind a partial EXEC = ballot + lane index, on wave32 and wave64 hosts. Quad swizzle (DPP) and derivative goldens are NOT written: my hand-made DPP words did not decode to what I meant (one gave `barrier`+`waveGetLaneIndex` on wave32 only); needs correct DPP/`v_readlane` encoders first.
+
 ## Next (resume here)
 1. Shader validation harness: module interpreter for differential tests (M1.3), then wave-pair differential (M1.4).
 2. by_hash inventory to general fixes (M1.6), each behind a switch.
