@@ -843,3 +843,146 @@ fn coverage_of_the_opcode_tables() {
     assert!(!probe("v_rcp_f32"), "an opcode not modelled is reported, not guessed");
     let _ = (Encoding::Sop2, Instruction::name);
 }
+
+// ---- the scalar subset of the IR, evaluated with the same per-instruction semantics ----
+
+mod ssa {
+    use super::*;
+    use larp_shader::ir::{self, Exit, Reg};
+    use std::collections::HashMap;
+
+    /// Walks the SSA program from block 0 on the path the values choose, running each
+    /// instruction through [`Wave::step`] with exactly the register values the IR says it
+    /// reads, and returns the final value of s0..s7 and SCC along the path.
+    pub fn evaluate(p: &ir::Program, init: &[u32; 8]) -> Result<([u32; 8], bool), Unmodelled> {
+        let wave64 = p.wave64;
+        let mut values: HashMap<ir::Value, u32> = HashMap::new();
+        let mut cur: HashMap<Reg, u32> = HashMap::new();
+        let mask = if wave64 { u64::MAX } else { u64::from(u32::MAX) };
+        for (reg, v) in &p.inputs {
+            let x = match *reg {
+                Reg::S(n) if n < 8 => init[n as usize],
+                Reg::S(126) => mask as u32,
+                Reg::S(127) => (mask >> 32) as u32,
+                _ => 0,
+            };
+            values.insert(*v, x);
+            cur.insert(*reg, x);
+        }
+        let (mut at, mut from) = (0usize, None::<usize>);
+        for _ in 0..10_000 {
+            let b = &p.blocks[at];
+            if let Some(from) = from {
+                let k = b.preds.iter().position(|&q| q == from).expect("edge in preds");
+                let incoming: Vec<(Reg, u32)> = b.phis.iter().map(|ph| (ph.reg, values[&ph.args[k]])).collect();
+                for (ph, (reg, x)) in b.phis.iter().zip(incoming) {
+                    values.insert(ph.value, x);
+                    cur.insert(reg, x);
+                }
+            }
+            let mut taken = None;
+            for (n, inst) in b.insts.iter().enumerate() {
+                let mut w = Wave::new(wave64);
+                w.s = [0; 128];
+                for (reg, v) in &inst.reads {
+                    match *reg {
+                        Reg::S(n) if (n as usize) < 128 => w.s[n as usize] = values[v],
+                        Reg::Scc => w.scc = values[v] != 0,
+                        _ => return Err(Unmodelled(format!("{reg:?} read by {}", inst.name()))),
+                    }
+                }
+                let next = inst.machine.offset + 4 * inst.machine.words.len();
+                let to = w.step(&inst.machine, inst.name(), next)?;
+                for (reg, v) in &inst.writes {
+                    let x = match *reg {
+                        Reg::S(n) if (n as usize) < 128 => w.s[n as usize],
+                        Reg::Scc => u32::from(w.scc),
+                        _ => return Err(Unmodelled(format!("{reg:?} written by {}", inst.name()))),
+                    };
+                    values.insert(*v, x);
+                    cur.insert(*reg, x);
+                }
+                if n + 1 == b.insts.len() {
+                    taken = to.map(|t| t != next);
+                }
+            }
+            let to = match b.exit {
+                Exit::End => break,
+                Exit::Jump(t) => t,
+                Exit::Branch { taken: t, not_taken } => {
+                    if taken.expect("a branch block ends in its branch") { t } else { not_taken }
+                }
+                Exit::Indirect => return Err(Unmodelled("indirect".into())),
+            };
+            (from, at) = (Some(at), to);
+        }
+        let mut s = *init;
+        for (n, x) in s.iter_mut().enumerate() {
+            if let Some(v) = cur.get(&Reg::S(n as u8)) {
+                *x = *v;
+            }
+        }
+        Ok((s, cur.get(&Reg::Scc).is_some_and(|&x| x != 0)))
+    }
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 16) as u32
+    }
+    fn below(&mut self, n: u32) -> u32 {
+        self.next() % n
+    }
+}
+
+fn random_alu(r: &mut Rng) -> u32 {
+    const OPS: [u32; 10] = [0x00, 0x01, 0x02, 0x04, 0x0e, 0x10, 0x12, 0x1e, 0x20, 0x22];
+    sop2(OPS[r.below(10) as usize], r.below(8), r.below(8), if r.below(3) == 0 { 128 + r.below(40) } else { r.below(8) })
+}
+
+fn random_scalar_program(r: &mut Rng) -> Vec<u32> {
+    let mut code = Vec::new();
+    for _ in 0..1 + r.below(6) {
+        if r.below(3) == 0 {
+            let (then_n, else_n) = (1 + r.below(3), 1 + r.below(3));
+            code.push(sopc(0x07, r.below(8), r.below(8)));
+            code.push(0xBF85_0000 | (else_n + 1));
+            for _ in 0..else_n {
+                code.push(random_alu(r));
+            }
+            code.push(0xBF82_0000 | then_n);
+            for _ in 0..then_n {
+                code.push(random_alu(r));
+            }
+        } else {
+            for _ in 0..1 + r.below(4) {
+                code.push(random_alu(r));
+            }
+        }
+    }
+    code
+}
+
+#[test]
+fn ssa_form_computes_what_the_reference_wave_computes() {
+    let mut r = Rng(0xA076_1D64_78BD_642F);
+    for seed in 0..1500 {
+        let code = random_scalar_program(&mut r);
+        let init: [u32; 8] = std::array::from_fn(|_| r.next());
+        for wave64 in [false, true] {
+            let mut w = run(wave64, |w| w.s[..8].copy_from_slice(&init), code.clone());
+            let mut full = code.clone();
+            full.push(S_ENDPGM);
+            let bytes: Vec<u8> = full.iter().flat_map(|x| x.to_le_bytes()).collect();
+            let p = larp_shader::ir::build(&bytes, wave64, 0).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+            let (s, scc) = ssa::evaluate(&p, &init).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+            assert_eq!(s[..], w.s[..8], "seed {seed} wave64={wave64}: s0..s7");
+            assert_eq!(scc, w.scc, "seed {seed} wave64={wave64}: scc");
+            w.steps = 0;
+        }
+    }
+}

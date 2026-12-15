@@ -29,6 +29,8 @@ Updated as work lands. Plan: `TRANSLATION_REWRITE_PLAN.md`. "Unmeasured" means b
 
 - **Translation-validity harness** `larp-shader/src/emit/validity_tests.rs`: 120 random console compute programs (VALU, compares, selects, `s_and_saveexec` regions) x wave32/wave64 hosts through the whole translator: no panic, byte-identical on a second run, passes `dxil.dll` validation when found (`LARP_DXIL` or Windows SDK). `VALIDITY_WHY=1` prints refusals. By_hash per-hash inventory done (286 rows).
 
+- **Scalar SSA evaluator** (`tests/refexec.rs`, `ssa::evaluate`): walks the IR, runs each instruction through the reference `Wave::step` with the values the IR says it reads, follows phis and branches; 1500 random scalar programs x wave32/64 agree with a straight run of the machine words on s0..s7 and SCC. Covers `ir::build` SSA construction only (not the emitted DXIL).
+
 ## Next (resume here)
 1. Shader validation harness: module interpreter for differential tests (M1.3), then wave-pair differential (M1.4).
 2. by_hash inventory to general fixes (M1.6), each behind a switch.
