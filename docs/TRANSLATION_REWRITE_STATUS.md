@@ -27,6 +27,8 @@ Updated as work lands. Plan: `TRANSLATION_REWRITE_PLAN.md`. "Unmeasured" means b
 - **#2379** (prepare-shaders cache mismatch): `prepare.rs` already calls `settings::prepare_screen_effects` (v0.7.2), so screen-effect settings enter the key; no other mismatch found statically. Needs a game run to confirm (compare cache dir and `prepare_mode` logs).
 - #2404/#2396/#2429/#2370 are in the black-block family: bisect per kind (checklist).
 
+- **Translation-validity harness** `larp-shader/src/emit/validity_tests.rs`: 120 random console compute programs (VALU, compares, selects, `s_and_saveexec` regions) x wave32/wave64 hosts through the whole translator: no panic, byte-identical on a second run, passes `dxil.dll` validation when found (`LARP_DXIL` or Windows SDK). `VALIDITY_WHY=1` prints refusals. By_hash per-hash inventory done (286 rows).
+
 ## Next (resume here)
 1. Shader validation harness: module interpreter for differential tests (M1.3), then wave-pair differential (M1.4).
 2. by_hash inventory to general fixes (M1.6), each behind a switch.

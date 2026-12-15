@@ -80,6 +80,11 @@ const TITLE_HALF_SUM: [u32; 20] = [
 /// title reads it, moved to `v1`). Through [`super::emit`] (its retries included), as on a host of
 /// 64-lane waves.
 fn translated(body: &[u32]) -> Result<HostShader, ShaderError> {
+    translated_on(body, false)
+}
+
+/// [`translated`] on a host of 32-lane (`wave32`) or 64-lane waves.
+pub(super) fn translated_on(body: &[u32], wave32: bool) -> Result<HostShader, ShaderError> {
     let mut words = vec![s_mov_b32(5, 0x80)];
     words.extend_from_slice(&s_load_dwordx4(8, 4));
     words.extend_from_slice(body);
@@ -123,7 +128,7 @@ fn translated(body: &[u32]) -> Result<HostShader, ShaderError> {
         }),
         code: words.iter().flat_map(|w| w.to_le_bytes()).collect(),
     };
-    let was = lower::TEST_HOST_WAVE32.replace(Some(false));
+    let was = lower::TEST_HOST_WAVE32.replace(Some(wave32));
     let r = (|| {
         let p = ir::build(&native.code, native.wave64, native.vgprs)?;
         let st = structure::structure(&p)?;

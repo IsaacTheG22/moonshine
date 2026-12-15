@@ -105,6 +105,8 @@ mod widen_tests;
 #[cfg(test)]
 mod partial_wave_tests;
 #[cfg(test)]
+mod validity_tests;
+#[cfg(test)]
 mod buffer_tests;
 pub(crate) mod by_hash;
 pub use by_hash::{classifier_uint, code_key, rules_for};
